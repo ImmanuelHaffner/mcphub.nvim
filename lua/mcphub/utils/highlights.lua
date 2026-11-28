@@ -46,6 +46,7 @@ M.groups = {
     diff_change = "MCPHubDiffChange", -- New content being added
     diff_delete = "MCPHubDiffDelete", -- Band behind removed lines
     diff_delete_sign = "MCPHubDiffDeleteSign", -- Gutter marker on removed lines
+    mermaid = "MCPHubMermaid", -- `render_mermaid` drawings in a chat
 }
 
 -- Get highlight attributes from a highlight group
@@ -226,6 +227,9 @@ function M.apply_highlights()
 
         -- Seamless border (matches float background)
         [M.groups.seamless_border] = "FloatBorder",
+
+        -- `render_mermaid` drawings: uncoloured, so they take the chat window's own background
+        [M.groups.mermaid] = {},
 
         -- Diff visualization highlights. The added band lies on real buffer lines at a
         -- priority above treesitter, so it carries a background only: a foreground here

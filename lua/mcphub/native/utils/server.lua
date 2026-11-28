@@ -15,6 +15,7 @@ local log = require("mcphub.utils.log")
 ---@field label? fun(args: table): string One line shown after the tool's name on CodeCompanion's label while it runs
 ---@field label_block? fun(args: table): { lang: string, text: string } A code block CodeCompanion shows folded under the label
 ---@field call_noun? string What the approval window's decline reasons call one call of this tool (default "call")
+---@field chat_output? fun(chat: table, row: integer, args: table) Shows the result in a CodeCompanion chat itself: its one-line text replaces the fenced block, and this is called with that line's 0-based row
 ---@field cwd_param? string The argument holding the working directory; offers the "Wrong cwd" decline reason
 ---@field timeout_param? string The argument holding mcphub's own timeout; offers "Timeout too high" when the call passes it
 ---@field timeout_soft_limit? fun(): number Largest `timeout_param` that runs unconfirmed; above it, or at 0, offers "Run with"

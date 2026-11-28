@@ -184,6 +184,24 @@ With CodeCompanion, adapters that declare `opts.tool_result_images` (Anthropic, 
 - Outside it, the call always asks, whatever `autoApprove` or `auto_approve` say and in yolo mode too. The approval window then also offers *Allow `<dir>` for this chat* (key `f`), which approves the file's directory, and everything below it, for the rest of that chat only.
 - A caller that skips the approval window is refused by the native server, so the check cannot be bypassed.
 
+### `render_mermaid`
+Draw a Mermaid diagram in the calling CodeCompanion chat as Unicode box art, sized to the chat window. Off by default; enable it with `builtin_tools.mermaid.enabled = true`, which is read when the hub starts.
+
+**Parameters:**
+- `source` (string, required): The diagram in Mermaid syntax, with its header (e.g. `flowchart TD`) on a line of its own
+
+**Requirements:**
+Rendering is [beautiful-mermaid](https://github.com/lukilabs/beautiful-mermaid)'s, run by `node`. The tool is registered only when `node` is executable and the library is found, by default in the global npm root of `node`'s prefix (`npm install -g beautiful-mermaid`); otherwise one warning names what is missing. Point `builtin_tools.mermaid.module` at the library's `dist/index.js` when it lives elsewhere.
+
+**Fitting the chat:**
+- The library takes no width, so each call renders every variant in one `node` process: four spacings from the library's defaults to the tightest, and, for a left-to-right flowchart, the same four drawn top-down. The chat shows the first variant that fits the narrowest window showing it; when none fits, the narrowest, cut off at the window's edge.
+- When the chat window changes width, the latest `rerender_last` diagrams of that chat (default 3) switch variant if a different one fits now, without starting a process. Older diagrams keep what they show.
+
+**Result:**
+The model receives one line saying what was drawn and how it fits, for example `Drew the flowchart in the chat, 81×12 characters, within the chat's 149 columns.` The chat shows that line, unfolded, with the drawing below it as virtual lines in the `MCPHubMermaid` highlight group. So the drawing cannot be yanked or searched, and a chat restored from history does not show it. A caller other than a CodeCompanion chat receives the drawing itself in the result text, at 100 columns.
+
+The tool reads no files and changes nothing, so it is safe to auto-approve.
+
 
 #### Buffer Information (`neovim://buffer`)
 Comprehensive information about the currently active buffer.

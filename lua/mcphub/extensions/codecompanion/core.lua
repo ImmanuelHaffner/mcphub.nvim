@@ -169,6 +169,42 @@ local function add_tool_output(
     end
 end
 
+--- The native tool a CodeCompanion tool calls, and the arguments it calls it with.
+---@param self CodeCompanion.Tools.Tool
+---@param identity? { server_name: string, tool_name: string }
+---@return MCPTool? tool
+---@return table arguments
+local function native_call(self, identity)
+    local args = self.args or {}
+    local server_name, tool_name, arguments = args.server_name, args.tool_name, args.tool_input
+    if identity then
+        server_name, tool_name, arguments = identity.server_name, identity.tool_name, args
+    end
+    if type(arguments) == "string" then
+        local ok, decoded = utils.json_decode(arguments)
+        arguments = ok and decoded or nil
+    end
+    return shared.find_native_tool(server_name, tool_name), arguments or {}
+end
+
+--- The 0-based row of `line` among the last lines of `bufnr`, searched from the end.
+---@param bufnr integer
+---@param line string
+---@return integer?
+function M.find_line(bufnr, line)
+    if not (bufnr and vim.api.nvim_buf_is_valid(bufnr)) then
+        return nil
+    end
+    local count = vim.api.nvim_buf_line_count(bufnr)
+    local first = math.max(0, count - 20)
+    local lines = vim.api.nvim_buf_get_lines(bufnr, first, count, false)
+    for i = #lines, 1, -1 do
+        if lines[i] == line then
+            return first + i - 1
+        end
+    end
+end
+
 ---@param display_name string
 ---@param has_function_calling boolean
 ---@param opts MCPHub.Extensions.CodeCompanionConfig
@@ -181,20 +217,11 @@ function M.create_output_handlers(display_name, has_function_calling, opts, iden
         ---@param self CodeCompanion.Tools.Tool The tool object
         ---@return string?
         cmd_string = function(self)
-            local args = self.args or {}
-            local server_name, tool_name, arguments = args.server_name, args.tool_name, args.tool_input
-            if identity then
-                server_name, tool_name, arguments = identity.server_name, identity.tool_name, args
-            end
-            if type(arguments) == "string" then
-                local ok, decoded = utils.json_decode(arguments)
-                arguments = ok and decoded or nil
-            end
-            local tool = shared.find_native_tool(server_name, tool_name)
+            local tool, arguments = native_call(self, identity)
             if not (tool and tool.label) then
                 return nil
             end
-            local ok, label = pcall(tool.label, arguments or {})
+            local ok, label = pcall(tool.label, arguments)
             return ok and label or nil
         end,
 
@@ -290,6 +317,20 @@ function M.create_output_handlers(display_name, has_function_calling, opts, iden
             if opts.show_result_in_chat == false and not to_user then
                 to_user = string.format("**`%s` Tool**: Successfully finished", formatted_name)
             end
+
+            -- A tool with `chat_output` shows its result itself, below a one-line result that
+            -- CodeCompanion does not fold.
+            local native_tool, arguments = native_call(self, identity)
+            local chat_output = has_function_calling and native_tool and native_tool.chat_output
+            local line = chat_output
+                and type(result.text) == "string"
+                and result.text ~= ""
+                and not result.text:find("\n", 1, true)
+                and string.format("**`%s` Tool**: %s", formatted_name, result.text)
+            if line then
+                to_user = line
+            end
+
             add_tool_output(
                 display_name,
                 self,
@@ -301,6 +342,14 @@ function M.create_output_handlers(display_name, has_function_calling, opts, iden
                 to_user,
                 images
             )
+
+            local row = line and M.find_line(chat.bufnr, line)
+            if row and chat_output then
+                local ok, err = pcall(chat_output, chat, row, arguments)
+                if not ok then
+                    require("mcphub.utils.log").warn("chat_output of " .. display_name .. " failed: " .. tostring(err))
+                end
+            end
         end,
     }
 end
