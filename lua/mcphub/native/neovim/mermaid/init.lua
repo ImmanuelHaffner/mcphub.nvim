@@ -107,7 +107,8 @@ end
 function M.summary(drawing, index, wide, tall, width, rows)
     local variant = drawing.variants[index]
     local size = ("%d×%d characters"):format(variant.width, #variant.lines)
-    local how = variant.transposed and " top-down" or ""
+    local drawn = variant.transposed and render.DIRECTIONS[variant.direction] or nil
+    local how = drawn and (" " .. drawn) or ""
     if wide or tall then
         local over, cut
         if wide and tall then
@@ -126,9 +127,11 @@ function M.summary(drawing, index, wide, tall, width, rows)
             cut
         )
     end
-    if variant.transposed then
-        return ("Drew the %s in the chat top-down instead of left-to-right, to fit the chat's %d columns: %s."):format(
+    if drawn then
+        return ("Drew the %s in the chat %s instead of %s, to fit the chat's %d columns: %s."):format(
             drawing.kind,
+            drawn,
+            render.DIRECTIONS[drawing.direction] or "as written",
             width,
             size
         )

@@ -31,12 +31,17 @@ local KINDS = {
 ---@class MCPHub.MermaidVariant
 ---@field lines string[]
 ---@field width integer Display width of the widest line
----@field transposed boolean Drawn top-down instead of the source's left-to-right
+---@field transposed boolean Drawn across the source's axis, top-down for left-to-right or the reverse
+---@field direction string? The flowchart direction it is drawn in, a key of `M.DIRECTIONS`
 ---@field spacing integer Index into `M.SPACINGS`
 
 ---@class MCPHub.MermaidDrawing
 ---@field kind string What the diagram is, e.g. "flowchart"
+---@field direction string? The flowchart direction as written, a key of `M.DIRECTIONS`
 ---@field variants MCPHub.MermaidVariant[] In order of preference
+
+--- How each flowchart direction reads.
+M.DIRECTIONS = { LR = "left-to-right", RL = "right-to-left", TD = "top-down", TB = "top-down", BT = "bottom-up" }
 
 --- The header line, the first that is neither blank nor a `%%` comment.
 ---@param lines string[]
@@ -58,41 +63,66 @@ function M.kind(source)
     return word and (KINDS[word] or word) or "diagram"
 end
 
---- The source of a left-to-right flowchart redrawn top-down, which is narrower;
---- nil for any other diagram.
----@param source string
----@return string?
-function M.transposed(source)
-    local lines = vim.split(source, "\n", { plain = true })
+--- A flowchart's header: its index, the line and its direction; nil for any other diagram.
+---@param lines string[]
+---@return integer? index
+---@return string? line
+---@return string? direction
+local function flowchart_header(lines)
     local i, line = header(lines)
     if not i then
         return nil
     end
     ---@cast line string
     local keyword, direction = line:match("^%s*(%a+)%s+(%a%a)%f[%A]")
-    if not ((keyword == "graph" or keyword == "flowchart") and (direction == "LR" or direction == "RL")) then
+    if (keyword == "graph" or keyword == "flowchart") and M.DIRECTIONS[direction] then
+        return i, line, direction
+    end
+end
+
+--- A flowchart's direction as written, nil for any other diagram.
+---@param source string
+---@return string?
+function M.direction(source)
+    return select(3, flowchart_header(vim.split(source, "\n", { plain = true })))
+end
+
+--- The source of a flowchart redrawn across its axis, and the direction it is
+--- then drawn in; nil for any other diagram. Left-to-right turns top-down,
+--- which is narrower for a long chain, and top-down turns left-to-right,
+--- which is narrower for a wide fan-out, whose siblings then stack.
+---@param source string
+---@return string? source
+---@return string? direction
+function M.transposed(source)
+    local lines = vim.split(source, "\n", { plain = true })
+    local i, line, direction = flowchart_header(lines)
+    if not i then
         return nil
     end
-    lines[i] = (line:gsub("^(%s*%a+%s+)%a%a", "%1TD", 1))
-    return table.concat(lines, "\n")
+    ---@cast line string
+    local to = (direction == "LR" or direction == "RL") and "TD" or "LR"
+    lines[i] = (line:gsub("^(%s*%a+%s+)%a%a", "%1" .. to, 1))
+    return table.concat(lines, "\n"), to
 end
 
 ---@class MCPHub.MermaidJob
 ---@field source string
 ---@field options table
 ---@field transposed boolean
+---@field direction string?
 ---@field spacing integer
 
 --- Every variant to render, in order of preference: the source as written in
---- each spacing, then a left-to-right flowchart top-down in each spacing.
+--- each spacing, then a flowchart drawn across its axis in each spacing.
 ---@param source string
 ---@param opts { ascii?: boolean }
 ---@return MCPHub.MermaidJob[]
 function M.jobs(source, opts)
-    local sources = { { source = source, transposed = false } }
-    local transposed = M.transposed(source)
+    local sources = { { source = source, transposed = false, direction = M.direction(source) } }
+    local transposed, to = M.transposed(source)
     if transposed then
-        sources[2] = { source = transposed, transposed = true }
+        sources[2] = { source = transposed, transposed = true, direction = to }
     end
     local jobs = {}
     for _, s in ipairs(sources) do
@@ -101,6 +131,7 @@ function M.jobs(source, opts)
                 source = s.source,
                 options = vim.tbl_extend("force", spacing, { useAscii = opts.ascii == true }),
                 transposed = s.transposed,
+                direction = s.direction,
                 spacing = i,
             }
         end
@@ -150,8 +181,13 @@ function M.collect(jobs, out, kind)
             for _, line in ipairs(lines) do
                 width = math.max(width, vim.fn.strdisplaywidth(line))
             end
-            variants[#variants + 1] =
-                { lines = lines, width = width, transposed = job.transposed, spacing = job.spacing }
+            variants[#variants + 1] = {
+                lines = lines,
+                width = width,
+                transposed = job.transposed,
+                direction = job.direction,
+                spacing = job.spacing,
+            }
         elseif not first_error then
             first_error = lines and "the diagram draws nothing" or tostring(result.error or "no result")
         end
@@ -159,7 +195,8 @@ function M.collect(jobs, out, kind)
     if #variants == 0 then
         return nil, first_error
     end
-    return { kind = kind, variants = variants }
+    -- The first job is always the source as written
+    return { kind = kind, direction = jobs[1] and jobs[1].direction, variants = variants }
 end
 
 --- Render every variant of `source`; `callback` runs on the main loop.

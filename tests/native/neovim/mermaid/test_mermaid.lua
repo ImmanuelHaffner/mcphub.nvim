@@ -162,21 +162,26 @@ T["variants"]["names the diagram from its header"] = function()
     eq(render.kind("   "), "diagram")
 end
 
-T["variants"]["redraws a left-to-right flowchart top-down"] = function()
-    eq(render.transposed("%% c\nflowchart LR\n  A --> B"), "%% c\nflowchart TD\n  A --> B")
-    eq(render.transposed("  graph RL\n  A --> B"), "  graph TD\n  A --> B")
-    eq(render.transposed("graph TD\n  A --> B"), nil)
+T["variants"]["redraws a flowchart across its axis"] = function()
+    eq({ render.transposed("%% c\nflowchart LR\n  A --> B") }, { "%% c\nflowchart TD\n  A --> B", "TD" })
+    eq({ render.transposed("  graph RL\n  A --> B") }, { "  graph TD\n  A --> B", "TD" })
+    eq({ render.transposed("graph TD\n  A --> B") }, { "graph LR\n  A --> B", "LR" })
+    eq({ render.transposed("flowchart BT;\n  A --> B") }, { "flowchart LR;\n  A --> B", "LR" })
     eq(render.transposed("graph LRX\n  A --> B"), nil)
+    eq(render.transposed("graph XY\n  A --> B"), nil)
     eq(render.transposed("sequenceDiagram\n  A->>B: LR"), nil)
+    eq(render.direction("%% c\nflowchart TB\n  A --> B"), "TB")
+    eq(render.direction("sequenceDiagram\n  A->>B: LR"), nil)
 end
 
 T["variants"]["renders every spacing, then the transposed ones"] = function()
     local jobs = render.jobs("graph LR\n  A --> B", { ascii = true })
     eq(#jobs, 2 * #render.SPACINGS)
-    eq({ jobs[1].transposed, jobs[1].spacing, jobs[1].options.paddingX }, { false, 1, 5 })
-    eq({ jobs[#jobs].transposed, jobs[#jobs].spacing }, { true, #render.SPACINGS })
+    eq({ jobs[1].transposed, jobs[1].direction, jobs[1].spacing, jobs[1].options.paddingX }, { false, "LR", 1, 5 })
+    eq({ jobs[#jobs].transposed, jobs[#jobs].direction, jobs[#jobs].spacing }, { true, "TD", #render.SPACINGS })
     eq(jobs[1].options.useAscii, true)
-    eq(#render.jobs("graph TD\n  A --> B", {}), #render.SPACINGS)
+    eq(render.jobs("graph TD\n  A --> B", {})[#jobs].direction, "LR")
+    eq(#render.jobs("sequenceDiagram\n  A->>B: hi", {}), #render.SPACINGS)
 end
 
 T["variants"]["picks the first that fits, else the narrowest"] = function()
@@ -209,6 +214,7 @@ T["variants"]["collects lines, trimmed and measured"] = function()
     eq(d.variants[1].lines, { "┌─┐", "│é│" })
     eq(d.variants[1].width, 3)
     eq(d.variants[2].spacing, 3)
+    eq({ d.direction, d.variants[1].direction, d.variants[#d.variants].direction }, { "TD", "TD", "LR" })
 end
 
 T["variants"]["reports why nothing was drawn"] = function()
@@ -358,7 +364,9 @@ T["summary"] = new_set()
 T["summary"]["says how the drawing fits"] = function()
     local mermaid = fresh_mermaid()
     local d = drawing({ 90, 30 })
-    d.variants[2].transposed = true
+    d.direction = "LR"
+    d.variants[1].direction = "LR"
+    d.variants[2].transposed, d.variants[2].direction = true, "TD"
     eq(
         mermaid.summary(d, 1, false, false, 100, 37),
         "Drew the flowchart in the chat, 90×2 characters, within the chat's 100 columns."
@@ -378,6 +386,16 @@ T["summary"]["says how the drawing fits"] = function()
     eq(
         mermaid.summary(d, 2, true, true, 20, 1),
         "Drew the flowchart in the chat top-down, 30×2 characters: wider than the chat's 20 columns and taller than the 1 lines it has room for even at its tightest, so its right side and bottom are cut off."
+    )
+end
+
+T["summary"]["names a top-down flowchart drawn left-to-right"] = function()
+    local d = drawing({ 90, 30 })
+    d.direction = "TD"
+    d.variants[2].transposed, d.variants[2].direction = true, "LR"
+    eq(
+        fresh_mermaid().summary(d, 2, false, false, 50, 37),
+        "Drew the flowchart in the chat left-to-right instead of top-down, to fit the chat's 50 columns: 30×2 characters."
     )
 end
 
@@ -496,6 +514,26 @@ T["handler"]["draws with the real library"] = function()
     local plain = call(mermaid, { source = SOURCE }, nil)
     ---@cast plain table
     eq(plain.content[1].text:find("^flowchart, %d+×%d+ characters:\n\n┌") ~= nil, true)
+end
+
+T["handler"]["draws a wide top-down fan-out left-to-right with the real library"] = function()
+    State.config.builtin_tools = { mermaid = { enabled = true } }
+    local mermaid = fresh_mermaid()
+    if not mermaid.locate() then
+        MiniTest.skip("node or beautiful-mermaid is not installed")
+    end
+
+    local fanout = { "flowchart TD" }
+    for i = 1, 8 do
+        fanout[#fanout + 1] = ("  root[Dispatcher] --> w%d[Worker number %d]"):format(i, i)
+    end
+    local source = table.concat(fanout, "\n")
+    local bufnr = chat_window(60, 60)
+    local caller = { type = "codecompanion", codecompanion = { chat = { bufnr = bufnr } } }
+    local result = call(mermaid, { source = source }, caller)
+    ---@cast result table
+    eq(result.content[1].text:find("^Drew the flowchart in the chat left%-to%-right instead of top%-down") ~= nil, true)
+    display.take(source)
 end
 
 T["handler"]["reports the library's error"] = function()
