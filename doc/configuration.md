@@ -411,6 +411,7 @@ Default:
             module = nil,
             rerender_last = 3,
             ascii = false,
+            markers = true,
         },
     },
 }
@@ -420,7 +421,7 @@ Configuration options for MCPHub's builtin tools like `edit_file` tool. View com
 
 `view_image.enabled` registers the `view_image` tool, which shows the model an image file, in the `neovim` server. It is read once, when the hub starts, so changing it needs a restart.
 
-`mermaid.enabled` registers the `render_mermaid` tool, which draws a Mermaid diagram in the chat, and is likewise read when the hub starts. `node` is the executable that runs the renderer, and `module` the path of beautiful-mermaid's `dist/index.js`, by default in the global npm root of `node`'s prefix. `rerender_last` is how many of a chat's latest diagrams are redrawn when its window changes size, and `ascii` draws with ASCII characters instead of Unicode box drawing.
+`mermaid.enabled` registers the `render_mermaid` tool, which draws a Mermaid diagram in the chat, and is likewise read when the hub starts. `node` is the executable that runs the renderer, and `module` the path of beautiful-mermaid's `dist/index.js`, by default in the global npm root of `node`'s prefix. `rerender_last` is how many of a chat's latest diagrams are redrawn when its window changes size, and `ascii` draws with ASCII characters instead of Unicode box drawing. `markers` turns on the renderer's `sourceMarks`, `mergeMarks` and `borderArrowheads` options: a tapering stub where a directed edge leaves its source, a V where lines merge head-on, pointing the way the merged line leaves, and vertical arrowheads drawn on the box border, flush with their line. The last two use glyphs from Unicode's Symbols for Legacy Computing block, so turn `markers` off if your font lacks them; a library without these options ignores them.
 
 ### ui
 

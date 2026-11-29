@@ -16,6 +16,7 @@ local M = {}
 ---@field module string? beautiful-mermaid's `dist/index.js`; nil: in the global npm root of `node`
 ---@field rerender_last integer? How many of a chat's latest diagrams are redrawn when its window resizes
 ---@field ascii boolean? Draw with ASCII characters instead of Unicode box drawing
+---@field markers boolean? Mark edge sources and head-on merges, and draw vertical arrowheads flush with their line
 
 M.DEFAULTS = {
     enabled = false,
@@ -23,6 +24,7 @@ M.DEFAULTS = {
     module = nil,
     rerender_last = display.DEFAULT_RERENDER_LAST,
     ascii = false,
+    markers = true,
 }
 
 ---@return MCPHub.MermaidConfig
@@ -171,7 +173,8 @@ function M.handler(req, res)
         rows = display.rows(height)
     end
 
-    render.render(runtime, source, { ascii = M.config().ascii }, function(drawing, render_err)
+    local cfg = M.config()
+    render.render(runtime, source, { ascii = cfg.ascii, markers = cfg.markers }, function(drawing, render_err)
         local ok, failure = pcall(function()
             if not drawing then
                 return res:error(render_err or "rendering failed")

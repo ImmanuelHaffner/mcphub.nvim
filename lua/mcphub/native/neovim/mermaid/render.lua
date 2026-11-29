@@ -116,7 +116,7 @@ end
 --- Every variant to render, in order of preference: the source as written in
 --- each spacing, then a flowchart drawn across its axis in each spacing.
 ---@param source string
----@param opts { ascii?: boolean }
+---@param opts { ascii?: boolean, markers?: boolean }
 ---@return MCPHub.MermaidJob[]
 function M.jobs(source, opts)
     local sources = { { source = source, transposed = false, direction = M.direction(source) } }
@@ -124,12 +124,19 @@ function M.jobs(source, opts)
     if transposed then
         sources[2] = { source = transposed, transposed = true, direction = to }
     end
+    local markers = opts.markers == true
+    local style = {
+        useAscii = opts.ascii == true,
+        sourceMarks = markers,
+        mergeMarks = markers,
+        borderArrowheads = markers,
+    }
     local jobs = {}
     for _, s in ipairs(sources) do
         for i, spacing in ipairs(M.SPACINGS) do
             jobs[#jobs + 1] = {
                 source = s.source,
-                options = vim.tbl_extend("force", spacing, { useAscii = opts.ascii == true }),
+                options = vim.tbl_extend("force", spacing, style),
                 transposed = s.transposed,
                 direction = s.direction,
                 spacing = i,
@@ -202,7 +209,7 @@ end
 --- Render every variant of `source`; `callback` runs on the main loop.
 ---@param runtime { node: string, module: string }
 ---@param source string
----@param opts { ascii?: boolean }
+---@param opts { ascii?: boolean, markers?: boolean }
 ---@param callback fun(drawing: MCPHub.MermaidDrawing?, err: string?)
 function M.render(runtime, source, opts, callback)
     local jobs = M.jobs(source, opts)

@@ -116,6 +116,7 @@ T["availability"]["defaults to disabled in the config"] = function()
     local defaults = require("mcphub.config").setup({})
     eq(defaults.builtin_tools.mermaid.enabled, false)
     eq(defaults.builtin_tools.mermaid.rerender_last, 3)
+    eq(defaults.builtin_tools.mermaid.markers, true)
 end
 
 T["availability"]["is on when node and the module are found"] = function()
@@ -180,6 +181,9 @@ T["variants"]["renders every spacing, then the transposed ones"] = function()
     eq({ jobs[1].transposed, jobs[1].direction, jobs[1].spacing, jobs[1].options.paddingX }, { false, "LR", 1, 5 })
     eq({ jobs[#jobs].transposed, jobs[#jobs].direction, jobs[#jobs].spacing }, { true, "TD", #render.SPACINGS })
     eq(jobs[1].options.useAscii, true)
+    eq({ jobs[1].options.sourceMarks, jobs[1].options.mergeMarks, jobs[1].options.borderArrowheads }, { false, false, false })
+    local marked = render.jobs("graph LR\n  A --> B", { markers = true })[1].options
+    eq({ marked.sourceMarks, marked.mergeMarks, marked.borderArrowheads }, { true, true, true })
     eq(render.jobs("graph TD\n  A --> B", {})[#jobs].direction, "LR")
     eq(#render.jobs("sequenceDiagram\n  A->>B: hi", {}), #render.SPACINGS)
 end

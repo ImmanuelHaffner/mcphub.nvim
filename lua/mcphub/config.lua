@@ -137,6 +137,7 @@ local defaults = {
             module = nil, -- beautiful-mermaid's `dist/index.js`; nil: in the global npm root of `node`
             rerender_last = 3, -- How many of a chat's latest diagrams are redrawn when its window resizes
             ascii = false, -- Draw with ASCII characters instead of Unicode box drawing
+            markers = true, -- Mark edge sources and head-on merges, and draw vertical arrowheads flush
         },
     },
     --- Custom function to parse json file (e.g `require'json5'.parse` from `https://github.com/Joakker/lua-json5 to parse json5 syntax for .vscode/mcp.json like files)
