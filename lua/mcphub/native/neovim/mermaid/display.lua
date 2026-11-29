@@ -1,6 +1,6 @@
 --- Shows `render_mermaid` drawings in CodeCompanion chats, as virtual lines
 --- below the tool's one-line result, which CodeCompanion leaves unfolded.
---- The latest few of each chat are redrawn when its window changes width;
+--- The latest few of each chat are redrawn when its window changes size;
 --- older ones keep what they show.
 local State = require("mcphub.state")
 local render = require("mcphub.native.neovim.mermaid.render")
@@ -9,8 +9,11 @@ local M = {}
 
 M.NS = vim.api.nvim_create_namespace("mcphub_mermaid")
 M.HL = "MCPHubMermaid"
---- Text width assumed for a chat that has never been seen in a window.
+--- Text size assumed for a chat that has never been seen in a window.
 M.DEFAULT_WIDTH = 100
+M.DEFAULT_HEIGHT = 40
+--- Window lines a drawing leaves to the rest of the chat, so that it never fills the window.
+M.HEADROOM = 2
 M.DEFAULT_RERENDER_LAST = 3
 M.DEBOUNCE_MS = 100
 
@@ -18,13 +21,14 @@ M.DEBOUNCE_MS = 100
 ---@field mark integer Extmark carrying the drawing
 ---@field drawing MCPHub.MermaidDrawing
 ---@field shown integer Index of the variant on screen
+---@field rows integer How many lines of it are on screen, counting the cut-off note
 
 --- The charts of each chat buffer that are redrawn on resize, oldest first.
 ---@type table<integer, MCPHub.MermaidChart[]>
 M.charts = {}
 
----@type table<integer, integer>
-local last_width = {}
+---@type table<integer, { width: integer, height: integer }>
+local last_size = {}
 
 --- Drawings rendered for a chat whose result line CodeCompanion has not written
 --- yet, queued by source, so that two calls drawing the same source each find one.
@@ -66,39 +70,58 @@ function M.take(source)
     return drawing
 end
 
---- The text width of the narrowest window showing `bufnr`, or nil when none does.
+--- The text size of the smallest window showing `bufnr`, or nil when none does.
 ---@param bufnr integer
----@return integer?
-function M.window_width(bufnr)
-    local width
+---@return integer? width
+---@return integer? height
+function M.window_size(bufnr)
+    local width, height
     for _, win in ipairs(vim.fn.win_findbuf(bufnr)) do
         local info = vim.fn.getwininfo(win)[1]
         if info then
             local w = info.width - info.textoff
             width = width and math.min(width, w) or w
+            height = height and math.min(height, info.height) or info.height
         end
     end
-    return width
+    return width, height
 end
 
---- The width to draw for in `bufnr`: its windows', else the last one seen.
+--- The size to draw for in `bufnr`: its windows', else the last one seen.
 ---@param bufnr integer
----@return integer
-function M.width(bufnr)
-    local width = M.window_width(bufnr)
-    if width then
-        last_width[bufnr] = width
+---@return integer width
+---@return integer height
+function M.size(bufnr)
+    local width, height = M.window_size(bufnr)
+    if width and height then
+        last_size[bufnr] = { width = width, height = height }
     end
-    return width or last_width[bufnr] or M.DEFAULT_WIDTH
+    local size = last_size[bufnr] or { width = M.DEFAULT_WIDTH, height = M.DEFAULT_HEIGHT }
+    return size.width, size.height
+end
+
+--- How many lines of a drawing fit a window `height` lines tall: all but
+--- `M.HEADROOM`, less the blank line above the drawing, and never none.
+---@param height integer
+---@return integer
+function M.rows(height)
+    return math.max(height - M.HEADROOM - 1, 1)
 end
 
 ---@param variant MCPHub.MermaidVariant
+---@param rows integer
 ---@return table[]
-local function virt_lines(variant)
+local function virt_lines(variant, rows)
     -- A blank line between the result line and the drawing
     local lines = { { { "", M.HL } } }
-    for _, line in ipairs(variant.lines) do
-        lines[#lines + 1] = { { line, M.HL } }
+    local total = #variant.lines
+    -- A drawing that is cut off gives its last row to a note saying so.
+    local keep = total <= rows and total or rows - 1
+    for i = 1, keep do
+        lines[#lines + 1] = { { variant.lines[i], M.HL } }
+    end
+    if keep < total then
+        lines[#lines + 1] = { { ("... %d more lines"):format(total - keep), M.HL } }
     end
     return lines
 end
@@ -106,20 +129,21 @@ end
 ---@param bufnr integer
 ---@param row integer
 ---@param variant MCPHub.MermaidVariant
+---@param rows integer
 ---@param id? integer
 ---@return integer mark
-local function place(bufnr, row, variant, id)
+local function place(bufnr, row, variant, rows, id)
     -- `invalidate` drops the drawing with its line, e.g. when the chat is cleared.
     return vim.api.nvim_buf_set_extmark(bufnr, M.NS, row, 0, {
         id = id,
-        virt_lines = virt_lines(variant),
+        virt_lines = virt_lines(variant, rows),
         invalidate = true,
         undo_restore = false,
     })
 end
 
---- Redraw the tracked charts of `bufnr` whose best variant changed at the
---- width of its windows. Does nothing while no window shows it.
+--- Redraw the tracked charts of `bufnr` whose best variant, or the part of it
+--- that fits, changed at the size of its windows. Does nothing while no window shows it.
 ---@param bufnr integer
 function M.refresh(bufnr)
     local charts = M.charts[bufnr]
@@ -130,21 +154,24 @@ function M.refresh(bufnr)
         M.charts[bufnr] = nil
         return
     end
-    local width = M.window_width(bufnr)
-    if not width then
+    local width, height = M.window_size(bufnr)
+    if not (width and height) then
         return
     end
-    last_width[bufnr] = width
+    last_size[bufnr] = { width = width, height = height }
+    local rows = M.rows(height)
     for i = #charts, 1, -1 do
         local chart = charts[i]
         local pos = vim.api.nvim_buf_get_extmark_by_id(bufnr, M.NS, chart.mark, {})
         if not pos[1] then
             table.remove(charts, i)
         else
-            local index = render.pick(chart.drawing, width)
-            if index ~= chart.shown then
-                chart.shown = index
-                place(bufnr, pos[1], chart.drawing.variants[index], chart.mark)
+            local index = render.pick(chart.drawing, width, rows)
+            local variant = chart.drawing.variants[index]
+            local shown_rows = math.min(#variant.lines, rows)
+            if index ~= chart.shown or shown_rows ~= chart.rows then
+                chart.shown, chart.rows = index, shown_rows
+                place(bufnr, pos[1], variant, rows, chart.mark)
             end
         end
     end
@@ -214,7 +241,7 @@ local function watch()
         group = augroup,
         callback = function(args)
             M.charts[args.buf] = nil
-            last_width[args.buf] = nil
+            last_size[args.buf] = nil
         end,
     })
 end
@@ -230,10 +257,13 @@ function M.attach(chat, row, args)
     if not (drawing and bufnr and vim.api.nvim_buf_is_valid(bufnr)) then
         return
     end
-    local shown = render.pick(drawing, M.width(bufnr))
-    local mark = place(bufnr, row, drawing.variants[shown])
+    local width, height = M.size(bufnr)
+    local rows = M.rows(height)
+    local shown = render.pick(drawing, width, rows)
+    local variant = drawing.variants[shown]
+    local mark = place(bufnr, row, variant, rows)
     local charts = M.charts[bufnr] or {}
-    table.insert(charts, { mark = mark, drawing = drawing, shown = shown })
+    table.insert(charts, { mark = mark, drawing = drawing, shown = shown, rows = math.min(#variant.lines, rows) })
     while #charts > math.max(rerender_last(), 0) do
         table.remove(charts, 1)
     end

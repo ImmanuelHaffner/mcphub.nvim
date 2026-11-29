@@ -187,23 +187,36 @@ function M.render(runtime, source, opts, callback)
     end
 end
 
---- The variant to show at `width` columns: the first that fits, or else the
---- narrowest, which then overflows.
+--- The variant to show in `width` columns and `rows` lines: the first that fits
+--- both; else the shortest that fits the width, whose bottom is then cut off;
+--- else the narrowest, which then overflows the width, and maybe the rows too.
 ---@param drawing MCPHub.MermaidDrawing
 ---@param width integer
+---@param rows? integer nil: as many as the drawing takes
 ---@return integer index
----@return boolean overflow
-function M.pick(drawing, width)
-    local narrowest = 1
-    for i, variant in ipairs(drawing.variants) do
+---@return boolean wide The variant is wider than `width`
+---@return boolean tall The variant is taller than `rows`
+function M.pick(drawing, width, rows)
+    rows = rows or math.huge
+    local variants = drawing.variants
+    local shortest, narrowest
+    for i, variant in ipairs(variants) do
         if variant.width <= width then
-            return i, false
+            if #variant.lines <= rows then
+                return i, false, false
+            end
+            if not shortest or #variant.lines < #variants[shortest].lines then
+                shortest = i
+            end
         end
-        if variant.width < drawing.variants[narrowest].width then
+        if not narrowest or variant.width < variants[narrowest].width then
             narrowest = i
         end
     end
-    return narrowest, true
+    if shortest then
+        return shortest, false, true
+    end
+    return narrowest, true, #variants[narrowest].lines > rows
 end
 
 return M

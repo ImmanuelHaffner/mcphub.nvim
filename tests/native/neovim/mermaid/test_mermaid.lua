@@ -27,20 +27,27 @@ local function fresh_mermaid()
 end
 
 ---@param widths integer[]
+---@param heights? integer[] How many lines each variant has, 2 when omitted
 ---@return MCPHub.MermaidDrawing
-local function drawing(widths)
+local function drawing(widths, heights)
     local variants = {}
     for i, width in ipairs(widths) do
-        variants[i] = { lines = { string.rep("x", width), "v" .. i }, width = width, transposed = false, spacing = i }
+        local lines = { string.rep("x", width), "v" .. i }
+        for j = 3, heights and heights[i] or 2 do
+            lines[j] = "row " .. j
+        end
+        variants[i] = { lines = lines, width = width, transposed = false, spacing = i }
     end
     return { kind = "flowchart", variants = variants }
 end
 
---- A scratch buffer shown in a vertical split whose text area is `width` wide.
+--- A scratch buffer shown in a vertical split whose text area is `width` wide,
+--- and `height` tall when given.
 ---@param width integer
+---@param height? integer
 ---@return integer bufnr
 ---@return integer win
-local function chat_window(width)
+local function chat_window(width, height)
     local bufnr = vim.api.nvim_create_buf(false, true)
     vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, { "label", "", "result", "" })
     vim.cmd("vsplit")
@@ -50,6 +57,11 @@ local function chat_window(width)
     vim.wo[win].signcolumn = "no"
     vim.wo[win].foldcolumn = "0"
     vim.api.nvim_win_set_width(win, width)
+    if height then
+        -- A window below gives the height somewhere to go, which would otherwise be the command line.
+        vim.api.nvim_open_win(vim.api.nvim_create_buf(false, true), false, { split = "below", win = win })
+        vim.api.nvim_win_set_height(win, height)
+    end
     return bufnr, win
 end
 
@@ -73,8 +85,10 @@ local T = new_set({
             real.is_native_server = native.is_native_server
             real.config = package.loaded["codecompanion.config"]
             real.columns = vim.o.columns
-            -- Room for the widest split a case asks for
+            real.lines = vim.o.lines
+            -- Room for the widest split a case asks for, and the tallest
             vim.o.columns = 240
+            vim.o.lines = 80
             display.charts = {}
         end,
         post_case = function()
@@ -84,6 +98,7 @@ local T = new_set({
             package.loaded["codecompanion.config"] = real.config
             vim.cmd("silent! only")
             vim.o.columns = real.columns
+            vim.o.lines = real.lines
         end,
     },
 })
@@ -166,10 +181,20 @@ end
 
 T["variants"]["picks the first that fits, else the narrowest"] = function()
     local d = drawing({ 90, 60, 70, 30 })
-    eq({ render.pick(d, 100) }, { 1, false })
-    eq({ render.pick(d, 65) }, { 2, false })
-    eq({ render.pick(d, 59) }, { 4, false })
-    eq({ render.pick(d, 10) }, { 4, true })
+    eq({ render.pick(d, 100) }, { 1, false, false })
+    eq({ render.pick(d, 65) }, { 2, false, false })
+    eq({ render.pick(d, 59) }, { 4, false, false })
+    eq({ render.pick(d, 10) }, { 4, true, false })
+end
+
+T["variants"]["picks the first that fits in both directions, else the shortest that fits the width"] = function()
+    local d = drawing({ 90, 60, 50, 30 }, { 5, 12, 8, 4 })
+    eq({ render.pick(d, 100, 10) }, { 1, false, false })
+    eq({ render.pick(d, 65, 10) }, { 3, false, false })
+    eq({ render.pick(d, 65, 6) }, { 4, false, false })
+    eq({ render.pick(d, 65, 3) }, { 4, false, true })
+    eq({ render.pick(d, 10, 3) }, { 4, true, true })
+    eq({ render.pick(d, 10, 4) }, { 4, true, false })
 end
 
 T["variants"]["collects lines, trimmed and measured"] = function()
@@ -284,14 +309,48 @@ T["display"]["forgets a chart whose line was deleted"] = function()
     eq(display.charts[bufnr], nil)
 end
 
+T["display"]["cuts off a drawing taller than the window allows"] = function()
+    local bufnr, win = chat_window(100, 20)
+    display.stash("src", drawing({ 90 }, { 30 }))
+    display.attach({ bufnr = bufnr }, 2, { source = "src" })
+    local chart = display.charts[bufnr][1]
+
+    -- The blank line above the drawing counts: 20 - 2 lines in all
+    local lines = shown(bufnr, chart.mark)
+    eq(#lines + 1, 18)
+    eq(lines[16], "row 16")
+    eq(lines[17], "... 14 more lines")
+
+    vim.api.nvim_win_set_height(win, 40)
+    display.refresh(bufnr)
+    lines = shown(bufnr, chart.mark)
+    eq({ #lines, lines[30] }, { 30, "row 30" })
+    vim.api.nvim_win_set_height(win, 10)
+    display.refresh(bufnr)
+    eq(#shown(bufnr, chart.mark) + 1, 8)
+end
+
+T["display"]["prefers a variant that fits the height to one cut off"] = function()
+    local bufnr, win = chat_window(100, 20)
+    display.stash("src", drawing({ 90, 60 }, { 30, 10 }))
+    display.attach({ bufnr = bufnr }, 2, { source = "src" })
+    local chart = display.charts[bufnr][1]
+    eq({ chart.shown, #shown(bufnr, chart.mark) }, { 2, 10 })
+
+    vim.api.nvim_win_set_height(win, 40)
+    display.refresh(bufnr)
+    eq({ chart.shown, #shown(bufnr, chart.mark) }, { 1, 30 })
+end
+
 T["display"]["keeps the drawing while no window shows the chat"] = function()
     local bufnr, win = chat_window(100)
     display.stash("src", drawing({ 90, 30 }))
     display.attach({ bufnr = bufnr }, 2, { source = "src" })
+    local height = vim.api.nvim_win_get_height(win)
     vim.api.nvim_win_close(win, true)
     display.refresh(bufnr)
     eq(display.charts[bufnr][1].shown, 1)
-    eq(display.width(bufnr), 100)
+    eq({ display.size(bufnr) }, { 100, height })
 end
 
 T["summary"] = new_set()
@@ -301,16 +360,24 @@ T["summary"]["says how the drawing fits"] = function()
     local d = drawing({ 90, 30 })
     d.variants[2].transposed = true
     eq(
-        mermaid.summary(d, 1, false, 100),
+        mermaid.summary(d, 1, false, false, 100, 37),
         "Drew the flowchart in the chat, 90×2 characters, within the chat's 100 columns."
     )
     eq(
-        mermaid.summary(d, 2, false, 50),
+        mermaid.summary(d, 2, false, false, 50, 37),
         "Drew the flowchart in the chat top-down instead of left-to-right, to fit the chat's 50 columns: 30×2 characters."
     )
     eq(
-        mermaid.summary(d, 2, true, 20),
+        mermaid.summary(d, 2, true, false, 20, 37),
         "Drew the flowchart in the chat top-down, 30×2 characters: wider than the chat's 20 columns even at its tightest, so its right side is cut off."
+    )
+    eq(
+        mermaid.summary(d, 1, false, true, 100, 1),
+        "Drew the flowchart in the chat, 90×2 characters: taller than the 1 lines the chat has room for even at its tightest, so its bottom is cut off."
+    )
+    eq(
+        mermaid.summary(d, 2, true, true, 20, 1),
+        "Drew the flowchart in the chat top-down, 30×2 characters: wider than the chat's 20 columns and taller than the 1 lines it has room for even at its tightest, so its right side and bottom are cut off."
     )
 end
 

@@ -99,19 +99,31 @@ end
 --- What the model is told about a drawing shown in the chat.
 ---@param drawing MCPHub.MermaidDrawing
 ---@param index integer The variant shown
----@param overflow boolean
+---@param wide boolean It is cut off at the right
+---@param tall boolean It is cut off at the bottom
 ---@param width integer The chat's text width
+---@param rows integer? The lines the chat has room for
 ---@return string
-function M.summary(drawing, index, overflow, width)
+function M.summary(drawing, index, wide, tall, width, rows)
     local variant = drawing.variants[index]
     local size = ("%d×%d characters"):format(variant.width, #variant.lines)
     local how = variant.transposed and " top-down" or ""
-    if overflow then
-        return ("Drew the %s in the chat%s, %s: wider than the chat's %d columns even at its tightest, so its right side is cut off."):format(
+    if wide or tall then
+        local over, cut
+        if wide and tall then
+            over = ("wider than the chat's %d columns and taller than the %d lines it has room for"):format(width, rows)
+            cut = "its right side and bottom are"
+        elseif wide then
+            over, cut = ("wider than the chat's %d columns"):format(width), "its right side is"
+        else
+            over, cut = ("taller than the %d lines the chat has room for"):format(rows), "its bottom is"
+        end
+        return ("Drew the %s in the chat%s, %s: %s even at its tightest, so %s cut off."):format(
             drawing.kind,
             how,
             size,
-            width
+            over,
+            cut
         )
     end
     if variant.transposed then
@@ -149,18 +161,23 @@ function M.handler(req, res)
         return res:error(err)
     end
     local chat = calling_chat(req.caller)
-    local width = chat and display.width(chat.bufnr) or display.DEFAULT_WIDTH
+    local width, rows = display.DEFAULT_WIDTH, nil
+    if chat then
+        local height
+        width, height = display.size(chat.bufnr)
+        rows = display.rows(height)
+    end
 
     render.render(runtime, source, { ascii = M.config().ascii }, function(drawing, render_err)
         local ok, failure = pcall(function()
             if not drawing then
                 return res:error(render_err or "rendering failed")
             end
-            local index, overflow = render.pick(drawing, width)
+            local index, wide, tall = render.pick(drawing, width, rows)
             if chat then
                 -- CodeCompanion writes the result line after this returns; `chat_output` then shows the drawing.
                 display.stash(source, drawing)
-                return res:text(M.summary(drawing, index, overflow, width)):send()
+                return res:text(M.summary(drawing, index, wide, tall, width, rows)):send()
             end
             local variant = drawing.variants[index]
             return res:text(

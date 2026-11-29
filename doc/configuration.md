@@ -420,7 +420,7 @@ Configuration options for MCPHub's builtin tools like `edit_file` tool. View com
 
 `view_image.enabled` registers the `view_image` tool, which shows the model an image file, in the `neovim` server. It is read once, when the hub starts, so changing it needs a restart.
 
-`mermaid.enabled` registers the `render_mermaid` tool, which draws a Mermaid diagram in the chat, and is likewise read when the hub starts. `node` is the executable that runs the renderer, and `module` the path of beautiful-mermaid's `dist/index.js`, by default in the global npm root of `node`'s prefix. `rerender_last` is how many of a chat's latest diagrams are redrawn when its window changes width, and `ascii` draws with ASCII characters instead of Unicode box drawing.
+`mermaid.enabled` registers the `render_mermaid` tool, which draws a Mermaid diagram in the chat, and is likewise read when the hub starts. `node` is the executable that runs the renderer, and `module` the path of beautiful-mermaid's `dist/index.js`, by default in the global npm root of `node`'s prefix. `rerender_last` is how many of a chat's latest diagrams are redrawn when its window changes size, and `ascii` draws with ASCII characters instead of Unicode box drawing.
 
 ### ui
 
