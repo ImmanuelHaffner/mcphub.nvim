@@ -117,6 +117,7 @@ T["availability"]["defaults to disabled in the config"] = function()
     eq(defaults.builtin_tools.mermaid.enabled, false)
     eq(defaults.builtin_tools.mermaid.rerender_last, 3)
     eq(defaults.builtin_tools.mermaid.markers, true)
+    eq(defaults.builtin_tools.mermaid.layers, true)
 end
 
 T["availability"]["is on when node and the module are found"] = function()
@@ -184,6 +185,8 @@ T["variants"]["renders every spacing, then the transposed ones"] = function()
     eq({ jobs[1].options.sourceMarks, jobs[1].options.mergeMarks, jobs[1].options.borderArrowheads }, { false, false, false })
     local marked = render.jobs("graph LR\n  A --> B", { markers = true })[1].options
     eq({ marked.sourceMarks, marked.mergeMarks, marked.borderArrowheads }, { true, true, true })
+    eq(jobs[1].options.elkLayers, false)
+    eq(render.jobs("graph LR\n  A --> B", { layers = true })[1].options.elkLayers, true)
     eq(render.jobs("graph TD\n  A --> B", {})[#jobs].direction, "LR")
     eq(#render.jobs("sequenceDiagram\n  A->>B: hi", {}), #render.SPACINGS)
 end

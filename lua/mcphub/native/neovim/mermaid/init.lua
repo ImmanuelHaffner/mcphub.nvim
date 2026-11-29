@@ -17,6 +17,7 @@ local M = {}
 ---@field rerender_last integer? How many of a chat's latest diagrams are redrawn when its window resizes
 ---@field ascii boolean? Draw with ASCII characters instead of Unicode box drawing
 ---@field markers boolean? Mark edge sources and head-on merges, and draw vertical arrowheads flush with their line
+---@field layers boolean? Place flowchart nodes on ELK's layers, with lanes for edges spanning several
 
 M.DEFAULTS = {
     enabled = false,
@@ -25,6 +26,7 @@ M.DEFAULTS = {
     rerender_last = display.DEFAULT_RERENDER_LAST,
     ascii = false,
     markers = true,
+    layers = true,
 }
 
 ---@return MCPHub.MermaidConfig
@@ -174,7 +176,7 @@ function M.handler(req, res)
     end
 
     local cfg = M.config()
-    render.render(runtime, source, { ascii = cfg.ascii, markers = cfg.markers }, function(drawing, render_err)
+    render.render(runtime, source, { ascii = cfg.ascii, markers = cfg.markers, layers = cfg.layers }, function(drawing, render_err)
         local ok, failure = pcall(function()
             if not drawing then
                 return res:error(render_err or "rendering failed")

@@ -116,7 +116,7 @@ end
 --- Every variant to render, in order of preference: the source as written in
 --- each spacing, then a flowchart drawn across its axis in each spacing.
 ---@param source string
----@param opts { ascii?: boolean, markers?: boolean }
+---@param opts { ascii?: boolean, markers?: boolean, layers?: boolean }
 ---@return MCPHub.MermaidJob[]
 function M.jobs(source, opts)
     local sources = { { source = source, transposed = false, direction = M.direction(source) } }
@@ -130,6 +130,7 @@ function M.jobs(source, opts)
         sourceMarks = markers,
         mergeMarks = markers,
         borderArrowheads = markers,
+        elkLayers = opts.layers == true,
     }
     local jobs = {}
     for _, s in ipairs(sources) do
@@ -209,7 +210,7 @@ end
 --- Render every variant of `source`; `callback` runs on the main loop.
 ---@param runtime { node: string, module: string }
 ---@param source string
----@param opts { ascii?: boolean, markers?: boolean }
+---@param opts { ascii?: boolean, markers?: boolean, layers?: boolean }
 ---@param callback fun(drawing: MCPHub.MermaidDrawing?, err: string?)
 function M.render(runtime, source, opts, callback)
     local jobs = M.jobs(source, opts)
