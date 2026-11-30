@@ -82,12 +82,69 @@ function M.enabled()
     return false
 end
 
+--- A minimal example of each kind of diagram the renderer draws well, with what
+--- it gets wrong, so the model avoids syntax the user would not see the effect of.
+M.SOURCE_GUIDE = [[
+The diagram in Mermaid syntax, with its header on a line of its own. One example of each supported kind:
+
+flowchart LR
+  subgraph Hub
+    A[Box] -->|label| B{Decision}
+  end
+  B -.-> C[(Store)]
+  B ==> D(Rounded)
+(Also `TD`, `BT`, `RL`; `graph` works as the keyword too.)
+
+sequenceDiagram
+  actor U as User
+  participant S as Server
+  U->>S: request
+  alt cached
+    S-->>U: hit
+  else miss
+    S-->>U: fetched
+  end
+  Note over U,S: text
+(`loop`, `opt` and `par`/`and` work too. Activations (`->>+`, `-->>-`) are ignored, and a self-message inside a block overflows its frame.)
+
+stateDiagram-v2
+  [*] --> Idle
+  Idle --> Busy: call
+  Busy --> Idle: done
+  Busy --> [*]
+(Keep states flat: a composite `state X { ... }` draws garbled.)
+
+classDiagram
+  class Tool {
+    <<interface>>
+    +String name
+    +handler() bool
+  }
+  Tool <|.. Impl
+  Hub *-- Server : owns
+  Server o-- Tool
+(Cardinalities such as `"1" *-- "many"` and method parameters are not shown.)
+
+erDiagram
+  SERVER ||--o{ TOOL : exposes
+  TOOL {
+    string name PK
+  }
+(Never write the left end as `}o`: the relationship, and an entity named nowhere else, disappear; turn it around instead. Labels are cut to the gap between the boxes, so keep them to one short word.)
+
+xychart-beta
+  title "RSS"
+  x-axis [a, b, c]
+  y-axis "MiB" 0 --> 2500
+  bar [2200, 310, 40]
+(`line [...]` and `xychart-beta horizontal` work too.)]]
+
 M.input_schema = {
     type = "object",
     properties = {
         source = {
             type = "string",
-            description = "The diagram in Mermaid syntax, with its header (e.g. `flowchart TD`) on a line of its own",
+            description = M.SOURCE_GUIDE,
         },
     },
     required = { "source" },
@@ -205,7 +262,19 @@ end
 
 M.definition = {
     name = "render_mermaid",
-    description = "Draw a Mermaid diagram in the chat as Unicode box art, sized to the chat window, for the user to see. Supports flowchart, state, sequence, class, ER and xychart diagrams. You receive only a summary of the drawing, not the drawing itself.",
+    description = table.concat({
+        "Draw a Mermaid diagram in the chat as Unicode box art, sized to the chat window, for the user to see.",
+        "Use it where structure is the point: how components relate or depend on each other, a control or data flow,",
+        "the order of messages between parties, the states something moves through, a type hierarchy, a data model,",
+        "or numbers worth comparing.",
+        "You receive only a one-line summary of the drawing, not the drawing itself,",
+        "so refer to it in prose rather than repeating it.",
+        "The chat is narrow and the drawing has no colour: keep to about a dozen nodes, labels of a few words,",
+        "and short edge labels.",
+        "A drawing too large for the chat is redrawn more tightly and, for a flowchart, along the other axis;",
+        "if the summary still reports it cut off, split it or shorten its labels.",
+        "Styling (`classDef`, `style`, `linkStyle`, `click`) has no effect.",
+    }, " "),
     inputSchema = M.input_schema,
     label = M.label,
     call_noun = "diagram",
