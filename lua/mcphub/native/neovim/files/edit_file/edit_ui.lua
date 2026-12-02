@@ -546,7 +546,7 @@ function EditUI:_generate_hunk_blocks()
                 applied_end_line = absolute_end,
                 extmark_id = nil, -- Will be set during highlighting
                 deletion_position = new_count == 0 and absolute_start or nil,
-                confidence = located_block.location_result.confidence or 100, -- Default to 100% confidence
+                confidence = located_block.location_result.confidence,
             }
 
             table.insert(self.state.hunk_blocks, hunk_block)
@@ -1374,7 +1374,7 @@ function EditUI:_update_hints()
     end
 
     -- For all hunks of a block, show the block confidence
-    local confidence = current_hunk.confidence or 0
+    local confidence = current_hunk.confidence
     local current_index = self.state.current_hunk_index or 1
     local index = string.format("%d/%d", current_index, #self.state.hunk_blocks)
     local chunks = self:_create_hint_line(confidence, index)
@@ -1767,30 +1767,39 @@ function EditUI:cleanup()
     self.state = nil
 end
 
---- Create a hint line for the current hunk
---- @param confidence number Confidence percentage of the current hunk
+-- Powerline's rounded caps (U+E0B6, U+E0B4), spelt as bytes: Lua 5.1 has no `\u{}` escape, and
+-- a literal private-use glyph renders blank in most fonts, so it is easily lost unnoticed.
+local CAP_LEFT, CAP_RIGHT = "\238\130\182", "\238\130\180"
+
+--- Create a hint line for the current hunk: a pill whose rounded caps each take the background
+--- of the segment they close. A confidence badge leads it only for hunks that carry a confidence,
+--- i.e. were located by fuzzy matching, where it colours the hunk by how sure that match is.
+--- @param confidence number? Confidence percentage of the current hunk, nil when it has none
 --- @param progress string Progress string in the format "current/total"
 --- @return table Hint line as a table of text segments with highlights
 function EditUI:_create_hint_line(confidence, progress)
     local KEYBINDINGS = self.config.keybindings
-    local hint_line = {}
-    local hl_type = confidence < 100 and "warn" or "success"
-    table.insert(hint_line, { "", text.highlights[hl_type] })
-    table.insert(hint_line, {
-        string.format(" %d%% │ %s ", confidence, progress),
-        text.highlights[hl_type .. "_fill"],
-    })
-
-    local full_line = string.format(
+    local keys = string.format(
         " accept (%s) reject (%s) accept-all (%s) reject-all (%s) ",
         KEYBINDINGS.accept,
         KEYBINDINGS.reject,
         KEYBINDINGS.accept_all,
         KEYBINDINGS.reject_all
     )
-    table.insert(hint_line, { full_line, "ColorColumn" })
-    table.insert(hint_line, { "", text.highlights[hl_type] })
-    return hint_line
+    if not confidence then
+        return {
+            { CAP_LEFT, text.highlights.hint_cap },
+            { string.format(" %s │%s", progress, keys), text.highlights.hint },
+            { CAP_RIGHT, text.highlights.hint_cap },
+        }
+    end
+    local hl_type = confidence < 100 and "warn" or "success"
+    return {
+        { CAP_LEFT, text.highlights[hl_type] },
+        { string.format(" %d%% │ %s ", confidence, progress), text.highlights[hl_type .. "_fill"] },
+        { keys, text.highlights.hint },
+        { CAP_RIGHT, text.highlights.hint_cap },
+    }
 end
 
 return EditUI

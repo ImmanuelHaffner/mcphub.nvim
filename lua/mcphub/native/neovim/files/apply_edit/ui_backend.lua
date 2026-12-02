@@ -458,7 +458,8 @@ local function to_located_block(bufnr, block)
             -- but explicit defaults keep the contract obvious.
             overall_score = 1.0,
             overall_match_type = "exact",
-            confidence = 100,
+            -- No `confidence`: anchors resolve exactly or not at all, so there is no
+            -- certainty to report, and `EditUI` leaves the badge out of the hint.
             found_content = search_text,
             line_details = {},
             search_metadata = {

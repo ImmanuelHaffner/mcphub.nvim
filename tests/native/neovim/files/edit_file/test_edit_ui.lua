@@ -706,4 +706,48 @@ T["hint"]["is padded to the right edge of the text area"] = function()
     eq(resized.width, resized.text_width)
 end
 
+-- The hint for a hunk with `opts.confidence`: its caps, the text between them, and for each cap
+-- its foreground next to the background of the segment it closes
+local function hint_line(opts)
+    return _G.child.lua_func(function(o)
+        require("mcphub.utils.highlights").apply_highlights()
+        local ui = require("mcphub.native.neovim.files.edit_file.edit_ui").new()
+        local chunks = ui:_create_hint_line(o.confidence, "1/2")
+        local function attr(group, key)
+            return vim.api.nvim_get_hl(0, { name = group, link = false })[key]
+        end
+        local first, last = chunks[1], chunks[#chunks]
+        local body = {}
+        for i = 2, #chunks - 1 do
+            table.insert(body, chunks[i][1])
+        end
+        return {
+            caps = { first[1], last[1] },
+            joins = {
+                { attr(first[2], "fg"), attr(chunks[2][2], "bg") },
+                { attr(last[2], "fg"), attr(chunks[#chunks - 1][2], "bg") },
+            },
+            text = table.concat(body),
+        }
+    end, opts)
+end
+
+T["hint"]["joins each cap to the segment it closes"] = function()
+    for _, confidence in ipairs({ 100, 87, false }) do
+        local hint = hint_line({ confidence = confidence or nil })
+        eq(hint.caps, { "\238\130\182", "\238\130\180" })
+        for _, join in ipairs(hint.joins) do
+            eq(type(join[1]), "number")
+            eq(join[1], join[2])
+        end
+    end
+end
+
+T["hint"]["shows a confidence only for hunks that have one"] = function()
+    eq(hint_line({ confidence = 87 }).text:find("87%", 1, true) ~= nil, true)
+    local none = hint_line({})
+    eq(none.text:find("%", 1, true), nil)
+    eq(none.text:find("1/2", 1, true) ~= nil, true)
+end
+
 return T

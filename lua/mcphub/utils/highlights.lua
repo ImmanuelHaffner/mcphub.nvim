@@ -47,6 +47,8 @@ M.groups = {
     diff_delete = "MCPHubDiffDelete", -- Band behind removed lines
     diff_delete_sign = "MCPHubDiffDeleteSign", -- Gutter marker on removed lines
     mermaid = "MCPHubMermaid", -- `render_mermaid` drawings in a chat
+    hint = "MCPHubHint", -- Body of the review hint above a hunk
+    hint_cap = "MCPHubHintCap", -- Rounded caps closing that body
 }
 
 -- Get highlight attributes from a highlight group
@@ -118,6 +120,10 @@ function M.apply_highlights()
     local del_fg = get_color("Removed", "fg", get_color("DiffDelete", "fg", "#db4b4b"))
     local add_bg = get_color("DiffAdd", "bg", blend(add_fg, normal_bg, 0.12))
     local del_bg = get_color("DiffDelete", "bg", blend(del_fg, normal_bg, 0.12))
+
+    -- The hint's surface is derived from 'Normal' rather than borrowed from a UI group: its
+    -- caps are drawn in the surface colour, so they only join up with a background we own.
+    local hint_bg = blend(normal_fg, normal_bg, 0.14)
 
     local highlights = {
         -- Title and headers
@@ -230,6 +236,15 @@ function M.apply_highlights()
 
         -- `render_mermaid` drawings: uncoloured, so they take the chat window's own background
         [M.groups.mermaid] = {},
+
+        [M.groups.hint] = {
+            bg = hint_bg,
+            fg = normal_fg,
+        },
+        [M.groups.hint_cap] = {
+            fg = hint_bg,
+            bg = "NONE",
+        },
 
         -- Diff visualization highlights. The added band lies on real buffer lines at a
         -- priority above treesitter, so it carries a background only: a foreground here

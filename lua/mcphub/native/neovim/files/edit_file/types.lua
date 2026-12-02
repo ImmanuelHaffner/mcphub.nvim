@@ -70,7 +70,7 @@ M.DIFFERENCE_TYPE = {
 ---@field end_line integer? 1-based end line (nil if not found)
 ---@field overall_score number Overall match score (0.0-1.0)
 ---@field overall_match_type OverallMatchType Match type classification
----@field confidence integer Overall confidence percentage (0-100)
+---@field confidence integer? Overall confidence percentage (0-100), nil for a locator without one
 ---@field found_content string? Actual content found in file
 ---@field found_lines string[]? Actual lines found in file
 ---@field line_details LineMatchDetail[] Per-line match information
@@ -125,7 +125,7 @@ M.DIFFERENCE_TYPE = {
 ---@field type DiffHunkType Type of change in this hunk
 ---@field applied_start_line integer 1-based start line in file (nil if not applied)
 ---@field applied_end_line integer 1-based end line in file (nil if not applied)
----@field confidence integer Confidence percentage for this hunk (0-100)
+---@field confidence integer? Confidence percentage for this hunk (0-100), nil for a locator without one
 
 ---@class FuzzyHighlight
 ---@field line_num integer Absolute line number in file
