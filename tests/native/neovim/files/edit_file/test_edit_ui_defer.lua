@@ -166,6 +166,23 @@ function _G.probe.make_chat()
     return bufnr
 end
 
+--- Every review event, as `{ "Started" | "Finished", chat_bufnr }`, in the order fired.
+_G.probe.reviews = {}
+vim.api.nvim_create_autocmd("User", {
+    pattern = { "MCPHubReviewStarted", "MCPHubReviewFinished" },
+    callback = function(args)
+        table.insert(_G.probe.reviews, { args.match:sub(#"MCPHubReview" + 1), args.data.chat_bufnr })
+    end,
+})
+
+--- The review events once there are `n` of them; `utils.fire` schedules them.
+function _G.probe.await_reviews(n)
+    vim.wait(2000, function()
+        return #_G.probe.reviews >= n
+    end, 10)
+    return _G.probe.reviews
+end
+
 --- Wait on a bare gate, so that a case can read why it waits.
 function _G.probe.gate(defer, chat_bufnr)
     local focus_gate = require("mcphub.native.neovim.files.edit_file.focus_gate")
@@ -522,6 +539,48 @@ T["wiping the chat cancels a waiting review"] = function()
     eq(child.api.nvim_get_current_win(), before)
     eq(child.fn.win_findbuf(child.fn.bufnr(path)), {})
     eq(child.fn.readfile(path), { "A", "B", "C" })
+end
+
+local function await_reviews(n)
+    return child.lua_get("_G.probe.await_reviews(...)", { n })
+end
+
+T["review events"] = MiniTest.new_set()
+
+T["review events"]["a review that opens at once starts, then finishes when decided"] = function()
+    local chat = make_chat()
+    local path = start_apply_edit(nil, chat)
+    eq(in_review(path), true)
+    eq(await_reviews(1), { { "Started", chat } })
+
+    child.type_keys("ga")
+    eq(await_response().status, "applied")
+    eq(await_reviews(2), { { "Started", chat }, { "Finished", chat } })
+end
+
+T["review events"]["a review held back starts at once and finishes only when decided"] = function()
+    local chat = make_chat()
+    child.type_keys("i")
+    local path = start_apply_edit(NORMAL_ONLY, chat)
+    eq(await_reviews(1), { { "Started", chat } })
+
+    child.type_keys("<Esc>")
+    eq(await_review(path), true)
+    idle(4 * SETTLE_MS)
+    eq(await_reviews(1), { { "Started", chat } })
+
+    child.type_keys("ga")
+    eq(await_response().status, "applied")
+    eq(await_reviews(2), { { "Started", chat }, { "Finished", chat } })
+end
+
+T["review events"]["a review cancelled before it opened finishes once"] = function()
+    local chat = make_chat()
+    start_apply_edit({ chat = "focused", settle_ms = SETTLE_MS }, chat)
+    child.cmd("bwipeout " .. chat)
+    eq(await_response().status, "cancelled")
+    idle(4 * SETTLE_MS)
+    eq(await_reviews(2), { { "Started", chat }, { "Finished", chat } })
 end
 
 T["hiding the chat keeps a review waiting"] = function()

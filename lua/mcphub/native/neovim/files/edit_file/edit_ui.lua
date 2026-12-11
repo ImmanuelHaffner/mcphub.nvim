@@ -2,6 +2,7 @@ local buf_utils = require("mcphub.native.neovim.utils.buffer")
 local focus_gate = require("mcphub.native.neovim.files.edit_file.focus_gate")
 local keymap_utils = require("mcphub.native.neovim.utils.keymap")
 local text = require("mcphub.utils.text")
+local utils = require("mcphub.utils")
 
 -- Horizontal scrolling of virtual lines (`virt_lines_overflow`) exists since Neovim 0.11
 local HAS_VIRT_LINES_OVERFLOW = vim.fn.has("nvim-0.11") == 1
@@ -188,6 +189,7 @@ end
 ---@field label MCPHub.FocusGate.Label? What an interactive review's row names
 ---@field show_pending (fun(row: table): { remove: fun() }?)? Draws the row; nil outside CodeCompanion
 ---@field row { remove: fun() }|false|nil The row while shown, false once it can no longer be
+---@field review { chat_bufnr: integer?, file: string? }? An interactive review that still waits on the user
 local EditUI = {}
 EditUI.__index = EditUI
 
@@ -289,11 +291,16 @@ end
 ---  cancel it; a review given up before it opened ends in `on_cancel(reason)`. From when it starts
 ---  waiting or opens until its last hunk is decided, `show_pending(row)` draws its row, which names
 ---  `batch = { index, total }` if set.
+---  An interactive review fires `User MCPHubReviewStarted` as it starts, whether or not it waits,
+---  and `User MCPHubReviewFinished` once, when the user has decided or it is given up; both carry
+---  `{ chat_bufnr, file }`, so that a listener can tell which chat waits on the user.
 function EditUI:start_interactive_editing(opts)
     -- Auto-approved edits are never held back: there is nothing for the user to look at.
     if opts.interactive == false then
         return self:_open(opts)
     end
+    self.review = { chat_bufnr = opts.chat_bufnr, file = opts.file_path }
+    utils.fire("MCPHubReviewStarted", self.review)
     -- Loaded now, so that the gate can watch the buffer the reference was taken from.
     local bufnr = opts.file_path and require("mcphub.native.neovim.utils.buffer").load_hidden(opts.file_path)
     self.label = {
@@ -340,6 +347,14 @@ function EditUI:_show_row()
             )
         end,
     }) or false
+end
+
+--- Announce, once, that the review no longer waits on the user.
+function EditUI:_finish_review()
+    if self.review then
+        utils.fire("MCPHubReviewFinished", self.review)
+        self.review = nil
+    end
 end
 
 --- Take the review's row out of the chat for good.
@@ -1459,6 +1474,7 @@ function EditUI:_complete_session()
     end
     self.state.has_completed = true
     self:_remove_row()
+    self:_finish_review()
     local write_error = self:write_if_modified()
     vim.schedule(function()
         local origin_winnr = self.state.origin_winnr
@@ -1732,6 +1748,7 @@ end
 -- Cleanup UI resources
 function EditUI:cleanup()
     self:_remove_row()
+    self:_finish_review()
     -- A review still held back has no state yet; dropping it must not report a cancel,
     -- since cleanup is what the cancel path itself ends in.
     if self.gate then

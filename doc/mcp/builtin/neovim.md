@@ -70,6 +70,10 @@ require("mcphub").setup({
 
 For scenarios where interactive diff is not necessary , You can `autoApprove` the `edit_file` or `write_file` tool in the UI with `a` or by editing the `servers.json` file.
 
+**Events:** An interactive review, by `edit_file`, `apply_edit` or `write_file`, fires `User MCPHubReviewStarted` as it starts, whether or not it has to wait before it can take focus, and `User MCPHubReviewFinished` once, when the user has decided or the review is given up.
+Both carry `{ chat_bufnr, file }`, `chat_bufnr` naming the CodeCompanion chat that asked for the edit (nil outside one), so that a statusline or notifier can tell which chat waits on the user.
+Auto-approved edits fire neither.
+
 ### `write_file`
 Write content to a file with interactive diff preview.
 
