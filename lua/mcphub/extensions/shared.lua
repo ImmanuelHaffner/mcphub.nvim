@@ -561,9 +561,13 @@ function M.show_mcp_tool_prompt(params)
         end
     end
 
+    -- The chat the call came from, so that a listener can tell which chat waits on the user; nil outside a chat.
+    local chat_bufnr = params.chat and params.chat.bufnr
+
     -- Fire event before showing confirmation window
     utils.fire("MCPHubApprovalWindowOpened", {
         action = action_name,
+        chat_bufnr = chat_bufnr,
         server_name = server_name,
         tool_name = tool_name,
         uri = uri,
@@ -577,6 +581,7 @@ function M.show_mcp_tool_prompt(params)
     -- Fire event after user makes decision
     utils.fire("MCPHubApprovalWindowClosed", {
         action = action_name,
+        chat_bufnr = chat_bufnr,
         server_name = server_name,
         tool_name = tool_name,
         uri = uri,

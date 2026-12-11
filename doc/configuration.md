@@ -337,7 +337,7 @@ require("mcphub").setup({
 - `string` - Deny with error message
 - `nil` - Show confirmation prompt (same as false)
 
-**Events:** When the confirmation window is shown, MCPHub fires `MCPHubApprovalWindowOpened` and `MCPHubApprovalWindowClosed` events that can be used for sound notifications or other integrations.
+**Events:** When the confirmation window is shown, MCPHub fires `MCPHubApprovalWindowOpened` and `MCPHubApprovalWindowClosed` events that can be used for sound notifications or other integrations. Both carry `chat_bufnr`, the CodeCompanion chat whose call is waiting for approval (nil outside a chat).
 
 #### Server-Level Auto-Approval
 

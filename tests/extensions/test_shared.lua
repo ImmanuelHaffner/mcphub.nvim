@@ -284,6 +284,56 @@ T["decline reasons"]["the approval window offers them"] = function()
     eq(seen, shared.decline_choices(parse({ command = "ls", cwd = "/tmp" })))
 end
 
+T["approval events"] = new_set()
+
+--- Show the real approval window over a stubbed `ui.confirm`, and collect the approval events it fires.
+---@param context? { chat?: table }
+---@return table<string, table> data by event name
+local function approval_events(context)
+    shared.show_mcp_tool_prompt = real.show_mcp_tool_prompt
+    local ui = require("mcphub.utils.ui")
+    local confirm = ui.confirm
+    ui.confirm = function()
+        return true, false, nil
+    end
+    local seen = {}
+    local id = vim.api.nvim_create_autocmd("User", {
+        pattern = { "MCPHubApprovalWindowOpened", "MCPHubApprovalWindowClosed" },
+        callback = function(args)
+            seen[args.match] = args.data
+        end,
+    })
+    local ok, err = pcall(function()
+        local params = shared.parse_params(
+            { server_name = "fake", tool_name = "execute_command", tool_input = { command = "ls", cwd = "/tmp" } },
+            "use_mcp_tool",
+            context
+        )
+        shared.show_mcp_tool_prompt(params)
+        -- `utils.fire` schedules the events.
+        assert(vim.wait(1000, function()
+            return seen.MCPHubApprovalWindowClosed ~= nil
+        end, 10))
+    end)
+    ui.confirm = confirm
+    vim.api.nvim_del_autocmd(id)
+    assert(ok, err)
+    return seen
+end
+
+T["approval events"]["name the chat the call came from"] = function()
+    local seen = approval_events({ chat = { bufnr = 42 } })
+    eq(seen.MCPHubApprovalWindowOpened.chat_bufnr, 42)
+    eq(seen.MCPHubApprovalWindowClosed.chat_bufnr, 42)
+    eq(seen.MCPHubApprovalWindowClosed.confirmed, true)
+end
+
+T["approval events"]["name no chat outside one"] = function()
+    local seen = approval_events()
+    eq(seen.MCPHubApprovalWindowOpened.chat_bufnr, nil)
+    eq(seen.MCPHubApprovalWindowOpened.tool_name, "execute_command")
+end
+
 T["enforcement"] = new_set()
 
 T["enforcement"]["refuses an exemption the gate never approved"] = function()
