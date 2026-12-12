@@ -262,6 +262,25 @@ function MCPHub:_build_cmd_args(context)
     return args
 end
 
+--- `hub_fetch.mjs`, which mcp-hub loads to renew a remote server's `${cmd: …}` headers on a 401: mcp-hub resolves
+--- them only when it connects, so a short-lived token among them goes stale.
+local HUB_FETCH =
+    vim.fs.joinpath(vim.fs.dirname(vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p")), "hub_fetch.mjs")
+
+--- `node_options` with the flag that loads `hub_fetch.mjs` into the hub's node process, once.
+--- @param node_options string|nil The NODE_OPTIONS the hub would otherwise inherit
+--- @return string
+function MCPHub._with_hub_fetch(node_options)
+    local flag = "--import=" .. vim.uri_from_fname(HUB_FETCH)
+    if node_options == nil or node_options == "" then
+        return flag
+    end
+    if node_options:find(flag, 1, true) then
+        return node_options
+    end
+    return node_options .. " " .. flag
+end
+
 --- Disable every server in the `ephemeral` overlays the hub in `context` reads, so a hub this Neovim is about
 --- to spawn starts none of them; whoever wants one re-enables it once the hub is ready.  Connecting to a
 --- running hub never comes here, so servers another Neovim relies on are left alone.
@@ -305,6 +324,7 @@ function MCPHub:_start_server_with_context(context)
         end
     end
     job_env = vim.tbl_extend("force", vim.fn.environ(), { CWD = context.cwd }, job_env or {})
+    job_env.NODE_OPTIONS = MCPHub._with_hub_fetch(job_env.NODE_OPTIONS)
 
     log.debug("Starting server with context" .. vim.inspect({
         port = context.port,

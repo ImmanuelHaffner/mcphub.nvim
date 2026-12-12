@@ -222,7 +222,7 @@ MCPHub supports both `streamable-http` and `sse` remote servers.
 - `url`: Remote server endpoint (supports `${VARIABLE}` and `${cmd: command}` placeholders)
 
 ##### Optional fields:
-- `headers`: Authentication headers (supports `${VARIABLE}` and `${cmd: command}` placeholders)
+- `headers`: Authentication headers (supports `${VARIABLE}` and `${cmd: command}` placeholders). A server whose headers run a command gets them resolved anew whenever it answers 401, and the request is sent once more with them, so a short-lived token such as `"Bearer ${cmd: databricks auth token -o text}"` renews itself instead of failing every request once it expires.
 - `name`: Display name that will be shown in the UI
 - `description`: Short description about the server (useful when the server is disabled and `auto_toggle_mcp_servers` is `true`)
 
