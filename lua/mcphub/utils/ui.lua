@@ -304,9 +304,40 @@ local function choice_lines(choices, width)
     return lines
 end
 
+--- What restarts the arming delay of each confirmation window still unarmed, by window.
+--- One key listener serves them all, and exists only while one of them is unarmed.
+---@type table<integer, fun()>
+local unarmed = {}
+local ARM_NS = vim.api.nvim_create_namespace("MCPHubConfirmArm")
+
+---@param win integer
+---@param restart fun()? nil: `win` is armed or gone
+local function set_unarmed(win, restart)
+    local had = next(unarmed) ~= nil
+    unarmed[win] = restart
+    local has = next(unarmed) ~= nil
+    if has and not had then
+        vim.on_key(function(_, typed)
+            local restart_of = unarmed[vim.api.nvim_get_current_win()]
+            -- Keys that a mapping, a macro or `feedkeys` produced are not the user's.
+            if not restart_of or typed == "" then
+                return
+            end
+            restart_of()
+            return ""
+        end, ARM_NS)
+    elseif had and not has then
+        vim.on_key(nil, ARM_NS)
+    end
+end
+
 ---Create a confirmation window with Yes/No/Cancel options
+---
+---With `arm_ms`, the window ignores every key until none has been typed into it for
+---that long, so that keys meant for what the user was doing before it opened
+---cannot answer it.
 ---@param message string | string[] | NuiLine[] Message to display
----@param opts? {relative_to_chat?: boolean, min_width?: number, max_width?: number, choices?: MCPHub.ConfirmChoice[]}
+---@param opts? {relative_to_chat?: boolean, min_width?: number, max_width?: number, choices?: MCPHub.ConfirmChoice[], arm_ms?: integer}
 ---@return boolean confirmed
 ---@return boolean cancelled
 ---@return MCPHub.ConfirmChoiceResult? choice The choice that declined, if any
@@ -314,6 +345,7 @@ function M.confirm(message, opts)
     opts = opts or {}
     local choices = opts.choices or {}
     validate_choices(choices)
+    local arm_ms = math.max(0, math.floor(tonumber(opts.arm_ms) or 0))
 
     local result = async.wrap(function(callback)
         if not message or #message == 0 then
@@ -322,22 +354,21 @@ function M.confirm(message, opts)
 
         -- Track active option (default to "yes")
         local active_option = "yes"
+        local armed = arm_ms == 0
 
-        -- Function to create footer with current active state
+        -- Function to create footer with current active state; no button is active while unarmed
         local function create_footer()
+            local function button(option)
+                return armed and active_option == option and Text.highlights.button_active
+                    or Text.highlights.button_inactive
+            end
             return {
                 { " ", Text.highlights.seamless_border },
-                {
-                    " Yes ",
-                    active_option == "yes" and Text.highlights.button_active or Text.highlights.button_inactive,
-                },
+                { " Yes ", button("yes") },
                 { " • ", Text.highlights.seamless_border },
-                { " No ", active_option == "no" and Text.highlights.button_active or Text.highlights.button_inactive },
+                { " No ", button("no") },
                 { " • ", Text.highlights.seamless_border },
-                {
-                    " Cancel ",
-                    active_option == "cancel" and Text.highlights.button_active or Text.highlights.button_inactive,
-                },
+                { " Cancel ", button("cancel") },
                 { " ", Text.highlights.seamless_border },
             }
         end
@@ -460,12 +491,25 @@ function M.confirm(message, opts)
 
         local is_closed = false
 
+        -- Bumped whenever the arming delay restarts, so that a timer callback already
+        -- queued on the main loop can tell it has been superseded.
+        local arm_timer, arm_generation = nil, 0
+        local function stop_arming()
+            set_unarmed(win, nil)
+            if arm_timer then
+                arm_timer:stop()
+                arm_timer:close()
+                arm_timer = nil
+            end
+        end
+
         -- Enhanced close function with cleanup
         local function close_window(confirmed, cancelled, choice)
             if is_closed then
                 return
             end
             is_closed = true
+            stop_arming()
 
             vim.schedule(function()
                 if vim.api.nvim_win_is_valid(win) then
@@ -477,6 +521,29 @@ function M.confirm(message, opts)
                 end
                 callback(confirmed, cancelled, choice)
             end)
+        end
+
+        if not armed then
+            arm_timer = vim.uv.new_timer()
+            local function restart()
+                arm_generation = arm_generation + 1
+                local mine = arm_generation
+                arm_timer:stop()
+                arm_timer:start(
+                    arm_ms,
+                    0,
+                    vim.schedule_wrap(function()
+                        if is_closed or mine ~= arm_generation then
+                            return
+                        end
+                        armed = true
+                        stop_arming()
+                        update_footer(win)
+                    end)
+                )
+            end
+            set_unarmed(win, restart)
+            restart()
         end
 
         ---@param choice MCPHub.ConfirmChoice
@@ -565,7 +632,12 @@ function M.confirm(message, opts)
         end
 
         for key, handler in pairs(keymaps) do
-            vim.keymap.set("n", key, handler, {
+            vim.keymap.set("n", key, function()
+                -- Also guards keys the listener lets through, such as those `feedkeys` produces.
+                if armed then
+                    handler()
+                end
+            end, {
                 buffer = bufnr,
                 nowait = true,
                 silent = true,

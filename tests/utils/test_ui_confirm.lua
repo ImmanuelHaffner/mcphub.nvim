@@ -1,4 +1,4 @@
--- Tests for the decline choices of mcphub.utils.ui.confirm.
+-- Tests for mcphub.utils.ui.confirm: its decline choices and its arming delay.
 --
 -- Run with `make test`, or just this file with
 -- `make test_file FILE=tests/utils/test_ui_confirm.lua`.
@@ -138,6 +138,81 @@ T["a colliding key raises"] = function()
     MiniTest.expect.error(function()
         ui.confirm("Run it?", { choices = { CHOICES[1], { key = "W", label = "Twice", id = "twice" } } })
     end, "collides")
+end
+
+T["arming"] = new_set()
+
+--- Type `keys` as the user would; `press` feeds keys that count as no one's.
+---@param keys string
+local function type_keys(keys)
+    vim.api.nvim_feedkeys(vim.keycode(keys), "xt", false)
+end
+
+---@param ms integer
+local function sleep(ms)
+    vim.wait(ms, function()
+        return false
+    end, 10)
+end
+
+--- Whether the window's Yes button is drawn active.
+---@param win integer
+---@return boolean
+local function yes_active(win)
+    for _, chunk in ipairs(vim.api.nvim_win_get_config(win).footer) do
+        if chunk[1] == " Yes " then
+            return chunk[2] == require("mcphub.utils.text").highlights.button_active
+        end
+    end
+    error("no Yes button")
+end
+
+T["arming"]["an unarmed window swallows typed keys and ignores fed ones"] = function()
+    local listeners = vim.on_key()
+    local wait = open({ choices = CHOICES, arm_ms = 150 })
+    local win = vim.api.nvim_get_current_win()
+    eq(yes_active(win), false)
+    type_keys("y")
+    press("n")
+    eq(vim.api.nvim_win_is_valid(win), true)
+    sleep(250)
+    eq(yes_active(win), true)
+    eq(vim.on_key(), listeners)
+    press("y")
+    eq({ wait() }, { true, false })
+end
+
+T["arming"]["a typed key starts the delay afresh"] = function()
+    local wait = open({ choices = CHOICES, arm_ms = 200 })
+    local win = vim.api.nvim_get_current_win()
+    sleep(120)
+    type_keys("w")
+    sleep(120)
+    -- 240 ms after opening, but only 120 ms after the key.
+    eq(yes_active(win), false)
+    press("y")
+    eq(vim.api.nvim_win_is_valid(win), true)
+    sleep(200)
+    press("y")
+    eq({ wait() }, { true, false })
+end
+
+T["arming"]["closing an unarmed window removes its key listener"] = function()
+    local listeners = vim.on_key()
+    local wait = open({ choices = CHOICES, arm_ms = 5000 })
+    eq(vim.on_key(), listeners + 1)
+    vim.api.nvim_win_close(0, true)
+    eq({ wait() }, { false, true })
+    eq(vim.on_key(), listeners)
+end
+
+T["arming"]["no delay arms the window at once"] = function()
+    local listeners = vim.on_key()
+    local wait = open({ choices = CHOICES, arm_ms = 0 })
+    eq(vim.on_key(), listeners)
+    eq(yes_active(vim.api.nvim_get_current_win()), true)
+    type_keys("y")
+    eq({ wait() }, { true, false })
 end
 
 return T

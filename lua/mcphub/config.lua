@@ -13,6 +13,10 @@ local SHUTDOWN_DELAY = 5 * 60 * 1000 -- 5 minutes
 ---@field path string Absolute path of an extra config file, created when missing
 ---@field ephemeral? boolean Disable every server in this file before spawning a new hub
 
+---@class MCPHub.ApprovalConfig
+---@field defer UIDeferConfig? When the confirmation window may take focus
+---@field arm_ms integer? Ignore the window's keys until none has been typed into it for this long, in ms; 0: never
+
 ---@class MCPHub.Config
 local defaults = {
     port = 37373, -- Default port for MCP Hub
@@ -52,6 +56,7 @@ local defaults = {
                     allow_in_modes = nil, -- Exact mode codes, e.g. { "n" }; nil: any mode
                     chat = false, -- false | "visible" (in the current tab) | "focused": the chat that asked for it
                     settle_ms = 2000, -- Wait this long, in ms, once a held-back review's conditions clear
+                    restart_on_input = false, -- Whether a typed key starts the settle period afresh
                 },
             },
             feedback = {
@@ -93,6 +98,7 @@ local defaults = {
                     allow_in_modes = nil, -- Exact mode codes, e.g. { "n" }; nil: any mode
                     chat = false, -- false | "visible" (in the current tab) | "focused": the chat that asked for it
                     settle_ms = 2000, -- Wait this long, in ms, once a held-back review's conditions clear
+                    restart_on_input = false, -- Whether a typed key starts the settle period afresh
                 },
             },
             -- Per-client ceilings (ms) on the post-write wait for LSP
@@ -146,6 +152,17 @@ local defaults = {
     json_decode = nil,
     ---@type boolean | fun(parsed_params: MCPHub.ParsedParams): boolean | nil | string  Function to determine if a call should be auto-approved
     auto_approve = false,
+    ---@type MCPHub.ApprovalConfig
+    approval = { -- The confirmation window of a call that is not auto-approved. The defaults open it at once.
+        ---@type UIDeferConfig
+        defer = { -- When the window may take focus
+            allow_in_modes = nil, -- Exact mode codes, e.g. { "n" }; nil: any mode
+            chat = false, -- false | "visible" (in the current tab) | "focused": the chat that made the call
+            settle_ms = 2000, -- Wait this long, in ms, once a held-back window's conditions clear
+            restart_on_input = false, -- Whether a typed key starts the settle period afresh
+        },
+        arm_ms = 0, -- Ignore the window's keys until none has been typed into it for this long, in ms
+    },
     auto_toggle_mcp_servers = true, -- Let LLMs start and stop MCP servers automatically
     use_bundled_binary = false, -- Whether to use bundled mcp-hub binary
     ---@type table | fun(context: MCPHub.JobContext): table Global environment variables available to all MCP servers

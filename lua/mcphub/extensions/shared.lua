@@ -2,10 +2,16 @@ local M = {}
 local NuiLine = require("mcphub.utils.nuiline")
 local State = require("mcphub.state")
 local Text = require("mcphub.utils.text")
+local async = require("plenary.async")
 local confirmation = require("mcphub.native.utils.confirmation")
+local focus_gate = require("mcphub.native.neovim.files.edit_file.focus_gate")
 local native = require("mcphub.native")
 local ui_utils = require("mcphub.utils.ui")
 local utils = require("mcphub.utils")
+
+---@class MCPHub.ApprovalHooks What a chat offers the approval window while it waits for focus
+---@field show_pending (fun(row: table): { remove: fun() }?)? Draws the waiting approval's row in the chat
+---@field on_gate (fun(handle: MCPHub.FocusGate.Handle))? Receives the gate, so that stopping the turn cancels it
 
 ---@class MCPHub.ParsedParams
 ---@field errors string[] List of errors encountered during parsing
@@ -481,11 +487,65 @@ function M.get_mcp_tool_prompt(params)
     return msg
 end
 
+--- Wait until the approval window may take focus, as `approval.defer` configures.
+--- Must run in a coroutine unless `approval.defer` is inert.
 ---@param params MCPHub.ParsedParams
+---@param hooks MCPHub.ApprovalHooks?
+---@return string? gave_up Why the approval was given up before its window opened
+local function wait_for_focus(params, hooks)
+    local approval = State.config and State.config.approval or {}
+    local config = focus_gate.resolve(approval.defer)
+    if focus_gate.inert(config) then
+        return nil
+    end
+    hooks = hooks or {}
+    local chat_bufnr = params.chat and params.chat.bufnr
+    if not (type(chat_bufnr) == "number" and vim.api.nvim_buf_is_valid(chat_bufnr)) then
+        chat_bufnr = nil
+    end
+    local is_tool = params.action == "use_mcp_tool"
+    local label = {
+        name = ("approve %s on %s"):format(is_tool and params.tool_name or params.uri, params.server_name),
+    }
+
+    return async.wrap(function(done)
+        local row
+        local function finish(reason)
+            if row then
+                row.remove()
+            end
+            done(reason)
+        end
+        local gate
+        gate = focus_gate.wait({
+            config = config,
+            chat_bufnr = chat_bufnr,
+            chat_gone = "The chat that made this call was closed.",
+        }, function()
+            finish(nil)
+        end, finish)
+        if gate.waiting then
+            if hooks.show_pending then
+                row = hooks.show_pending({
+                    render = function(now)
+                        return gate.state and focus_gate.render(gate.state, label, now) or {}
+                    end,
+                })
+            end
+            if hooks.on_gate then
+                hooks.on_gate(gate)
+            end
+        end
+    end, 1)()
+end
+
+---@param params MCPHub.ParsedParams
+---@param hooks MCPHub.ApprovalHooks?
 ---@return boolean confirmed
 ---@return boolean cancelled
 ---@return MCPHub.ConfirmChoiceResult? choice The decline reason the user picked, if any
-function M.show_mcp_tool_prompt(params)
+---@return string? gave_up Why the approval was given up before its window opened
+function M.show_mcp_tool_prompt(params, hooks)
     local action_name = params.action
     local server_name = params.server_name
     local tool_name = params.tool_name
@@ -564,7 +624,7 @@ function M.show_mcp_tool_prompt(params)
     -- The chat the call came from, so that a listener can tell which chat waits on the user; nil outside a chat.
     local chat_bufnr = params.chat and params.chat.bufnr
 
-    -- Fire event before showing confirmation window
+    -- Fired before the wait for focus, since the call waits on the user from here on.
     utils.fire("MCPHubApprovalWindowOpened", {
         action = action_name,
         chat_bufnr = chat_bufnr,
@@ -573,11 +633,16 @@ function M.show_mcp_tool_prompt(params)
         uri = uri,
         arguments = arguments,
     })
-    local confirmed, cancelled, choice = require("mcphub.utils.ui").confirm(lines, {
-        min_width = 70,
-        max_width = 100,
-        choices = M.decline_choices(params),
-    })
+    local confirmed, cancelled, choice = false, true, nil
+    local gave_up = wait_for_focus(params, hooks)
+    if not gave_up then
+        confirmed, cancelled, choice = require("mcphub.utils.ui").confirm(lines, {
+            min_width = 70,
+            max_width = 100,
+            choices = M.decline_choices(params),
+            arm_ms = State.config and State.config.approval and State.config.approval.arm_ms,
+        })
+    end
     -- Fire event after user makes decision
     utils.fire("MCPHubApprovalWindowClosed", {
         action = action_name,
@@ -588,14 +653,16 @@ function M.show_mcp_tool_prompt(params)
         arguments = arguments,
         confirmed = confirmed,
         cancelled = cancelled,
+        gave_up = gave_up,
     })
 
-    return confirmed, cancelled, choice
+    return confirmed, cancelled, choice, gave_up
 end
 
 ---@param parsed_params MCPHub.ParsedParams
+---@param hooks MCPHub.ApprovalHooks? Passed to the approval window
 ---@return {error?:string, approve:boolean, arguments?:table} decision `arguments` replaces the call's when set
-function M.handle_auto_approval_decision(parsed_params)
+function M.handle_auto_approval_decision(parsed_params, hooks)
     local auto_approve = State.config.auto_approve or false
     local status = { approve = false, error = nil }
     --- If user has a custom function that decides whether to auto-approve
@@ -623,7 +690,10 @@ function M.handle_auto_approval_decision(parsed_params)
     end
 
     if parsed_params.forced_reason or (status.approve == false and parsed_params.needs_confirmation_window) then
-        local confirmed, _, choice = M.show_mcp_tool_prompt(parsed_params)
+        local confirmed, _, choice, gave_up = M.show_mcp_tool_prompt(parsed_params, hooks)
+        if gave_up then
+            return { error = gave_up, approve = false }
+        end
         if confirmed and parsed_params.forced_reason then
             confirmation.grant(parsed_params.arguments)
         end

@@ -1,9 +1,9 @@
---- Decides when an interactive `EditUI` review may take focus.
+--- Decides when an interactive `EditUI` review, or a tool's approval window, may take focus.
 ---
---- Opening a review moves the cursor into the edited file, which interrupts
---- whatever the user is doing. The gate holds the review back until the
---- conditions configured under `ui.defer` hold. With the defaults it holds
---- nothing back and opens the review at once, exactly as before it existed.
+--- Opening either moves the cursor, which interrupts whatever the user is doing,
+--- and keys meant for something else then land in the review or the window. The
+--- gate holds it back until the conditions configured under `defer` hold. With
+--- the defaults it holds nothing back and opens at once, exactly as before it existed.
 ---
 --- @module "mcphub.native.neovim.files.edit_file.focus_gate"
 
@@ -15,15 +15,17 @@ local DEFAULT_SETTLE_MS = 2000
 ---@field allow_in_modes table<string, true>? Set of exact `nvim_get_mode().mode` codes; nil: any mode
 ---@field chat false|"visible"|"focused" Whether the invoking chat must be visible in the current tab, or focused
 ---@field settle_ms integer Quiet period after a blocked gate's conditions clear
+---@field restart_on_input boolean Whether a typed key restarts the settle period
 
 ---@class MCPHub.FocusGate.Label
----@field name string File name, `vim.fs.basename` of the path
----@field hunks integer Hunks the review shows
+---@field name string What waits, e.g. the file name
+---@field hunks integer? Hunks the review shows; nil for what is no review
 ---@field batch { [1]: integer, [2]: integer }? Position and size of the batch; nil for a single file
 
 ---@class MCPHub.FocusGate.Opts
 ---@field config MCPHub.FocusGate.Config
 ---@field chat_bufnr integer? The invoking chat; nil: the chat condition holds vacuously
+---@field chat_gone string? Reported when the chat is closed while the gate waits
 ---@field bufnr integer? The target buffer
 ---@field reference_hash string? sha256 the target must still match, for the staleness flag
 
@@ -77,6 +79,35 @@ local function warn_once(message)
     vim.notify("mcphub: " .. message, vim.log.levels.WARN)
 end
 
+--- What restarts each settling gate that restarts on input, by gate id. One key
+--- listener serves them all, and exists only while one of them settles.
+---@type table<integer, fun()>
+local restarts = {}
+local INPUT_NS = vim.api.nvim_create_namespace("mcphub_focus_gate_input")
+
+---@param id integer
+---@param restart fun()? nil: stop restarting gate `id`
+local function on_input(id, restart)
+    local had = next(restarts) ~= nil
+    restarts[id] = restart
+    local has = next(restarts) ~= nil
+    if has and not had then
+        vim.on_key(function(_, typed)
+            -- Keys that a mapping, a macro or `feedkeys` produced are not the user's.
+            if typed == "" then
+                return
+            end
+            vim.schedule(function()
+                for _, fn in ipairs(vim.tbl_values(restarts)) do
+                    fn()
+                end
+            end)
+        end, INPUT_NS)
+    elseif had and not has then
+        vim.on_key(nil, INPUT_NS)
+    end
+end
+
 ---@param allow any The user's `allow_in_modes`
 ---@return table<string, true>?
 local function resolve_modes(allow)
@@ -118,6 +149,7 @@ function M.resolve(defer)
         allow_in_modes = resolve_modes(defer.allow_in_modes),
         chat = chat,
         settle_ms = math.max(0, math.floor(settle_ms)),
+        restart_on_input = defer.restart_on_input == true,
     }
 end
 
@@ -306,7 +338,8 @@ end
 --- When every condition holds on entry the review opens synchronously. Otherwise
 --- the gate waits until they all hold, and then for `settle_ms` more, starting the
 --- settle period afresh whenever a condition fails again, so that a user who
---- leaves insert mode only briefly is not interrupted.
+--- leaves insert mode only briefly is not interrupted. With `restart_on_input`, a
+--- typed key starts it afresh too, so the review opens only once the user pauses.
 ---@param opts MCPHub.FocusGate.Opts
 ---@param on_open fun() Opens the review
 ---@param on_abort fun(reason: string)? Reports a review given up before it opened
@@ -367,28 +400,16 @@ function M.wait(opts, on_open, on_abort)
         end
         state.phase = "closed"
         stop_timer()
+        on_input(state.id, nil)
         pcall(vim.api.nvim_del_augroup_by_id, state.augroup)
         handle.waiting, handle.state = false, nil
         active = active - 1
         return true
     end
 
-    local function evaluate()
-        if state.phase == "closed" then
-            return
-        end
-        local why = blocked_by(opts)
-        if why then
-            if state.phase == "settling" then
-                stop_timer()
-            end
-            state.phase, state.reason = "blocked", why
-            return
-        end
-        if state.phase == "settling" then
-            return
-        end
-        state.phase, state.reason = "settling", nil
+    local evaluate
+
+    local function start_settle()
         stop_timer()
         local mine = generation
         state.settle_deadline = vim.uv.now() + config.settle_ms
@@ -411,6 +432,33 @@ function M.wait(opts, on_open, on_abort)
         )
     end
 
+    evaluate = function()
+        if state.phase == "closed" then
+            return
+        end
+        local why = blocked_by(opts)
+        if why then
+            if state.phase == "settling" then
+                stop_timer()
+                on_input(state.id, nil)
+            end
+            state.phase, state.reason = "blocked", why
+            return
+        end
+        if state.phase == "settling" then
+            return
+        end
+        state.phase, state.reason = "settling", nil
+        start_settle()
+        if config.restart_on_input then
+            on_input(state.id, function()
+                if state.phase == "settling" then
+                    start_settle()
+                end
+            end)
+        end
+    end
+
     state.augroup = vim.api.nvim_create_augroup("mcphub_focus_gate_" .. state.id, { clear = true })
     vim.api.nvim_create_autocmd({ "ModeChanged", "WinEnter", "TabEnter", "BufWinEnter", "WinClosed" }, {
         group = state.augroup,
@@ -424,7 +472,7 @@ function M.wait(opts, on_open, on_abort)
     -- buffer only to load it again, and renaming a listed buffer deletes its old name.
     -- So each event only prompts a look, once the command behind it has finished.
     for _, watched in ipairs({
-        { opts.chat_bufnr, "The chat that requested this edit was closed." },
+        { opts.chat_bufnr, opts.chat_gone or "The chat that requested this edit was closed." },
         { opts.bufnr, "The file's buffer was closed before the review opened." },
     }) do
         local bufnr, why = watched[1], watched[2]
@@ -484,6 +532,9 @@ M._test = {
     mode_allowed = mode_allowed,
     active_count = function()
         return active
+    end,
+    input_listeners = function()
+        return vim.tbl_count(restarts)
     end,
 }
 

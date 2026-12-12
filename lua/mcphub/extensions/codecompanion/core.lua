@@ -2,6 +2,7 @@ local M = {}
 local async = require("plenary.async")
 local exec_ui = require("mcphub.extensions.codecompanion.exec_ui")
 local fence = require("mcphub.utils.fence")
+local focus_gate = require("mcphub.native.neovim.files.edit_file.focus_gate")
 local shared = require("mcphub.extensions.shared")
 local size_guard = require("mcphub.extensions.codecompanion.size_guard")
 local utils = require("mcphub.utils")
@@ -28,7 +29,13 @@ function M.execute_mcp_tool(params, tools, output_handler, context)
         -- Before the approval gate, so the command is in the chat while the window is open.
         exec_ui.show_command(tools, parsed_params)
 
-        local result = shared.handle_auto_approval_decision(parsed_params)
+        -- While the approval waits for focus, its row shows why in the chat, and stopping the turn gives it up.
+        local result = shared.handle_auto_approval_decision(parsed_params, {
+            show_pending = function(row)
+                return exec_ui.attach_row(tools, row)
+            end,
+            on_gate = focus_gate.on_turn_stop({ register_job = context.register_job }),
+        })
 
         if result.error then
             return output_handler({

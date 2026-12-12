@@ -82,6 +82,12 @@ describe("resolve", function()
         assert.is.equal(0, focus_gate.resolve({ settle_ms = -5 }).settle_ms)
         assert.is.equal(150, focus_gate.resolve({ settle_ms = 150.7 }).settle_ms)
     end)
+
+    it("restarts on input only when asked to", function()
+        assert.is_false(focus_gate.resolve(nil).restart_on_input)
+        assert.is_false(focus_gate.resolve({ restart_on_input = "yes" }).restart_on_input)
+        assert.is_true(focus_gate.resolve({ restart_on_input = true }).restart_on_input)
+    end)
 end)
 
 describe("chat_bufnr", function()
@@ -227,6 +233,111 @@ describe("on_turn_stop", function()
         jobs[1].kill("sigterm")
         assert.are.same({ "second: Stopped by the user." }, reasons)
         assert.is.equal(0, focus_gate._test.active_count())
+    end)
+end)
+
+describe("restart_on_input", function()
+    ---@param ms integer
+    local function sleep(ms)
+        vim.wait(ms, function()
+            return false
+        end, 10)
+    end
+
+    --- A gate waiting for a chat no window shows, and a function that shows it, which
+    --- starts the settle period. `cleanup` closes the gate and drops the chat.
+    ---@param restart boolean
+    local function waiting(restart)
+        local chat, previous = vim.api.nvim_create_buf(false, true), vim.api.nvim_get_current_buf()
+        local seen = { opened = false }
+        seen.handle = focus_gate.wait({
+            config = focus_gate.resolve({ chat = "focused", settle_ms = 200, restart_on_input = restart }),
+            chat_bufnr = chat,
+        }, function()
+            seen.opened = true
+        end)
+        function seen.focus()
+            vim.api.nvim_win_set_buf(0, chat)
+            sleep(20)
+            assert.is.equal("settling", seen.handle.state.phase)
+        end
+        function seen.cleanup()
+            seen.handle:close()
+            vim.api.nvim_win_set_buf(0, previous)
+            vim.api.nvim_buf_delete(chat, { force = true })
+        end
+        return seen
+    end
+
+    local function type_key()
+        vim.api.nvim_feedkeys(vim.keycode("<Esc>"), "xt", false)
+    end
+
+    it("starts the settle period afresh on a typed key", function()
+        local seen = waiting(true)
+        local ok, err = pcall(function()
+            seen.focus()
+            assert.is.equal(1, focus_gate._test.input_listeners())
+            sleep(100)
+            type_key()
+            sleep(140)
+            -- 260 ms after the chat got focus, but only 140 ms after the key.
+            assert.is_false(seen.opened)
+            assert.is_true(vim.wait(1000, function()
+                return seen.opened
+            end, 10))
+            assert.is.equal(0, focus_gate._test.input_listeners())
+        end)
+        seen.cleanup()
+        assert(ok, err)
+    end)
+
+    it("ignores keys nobody typed", function()
+        local seen = waiting(true)
+        local ok, err = pcall(function()
+            seen.focus()
+            sleep(100)
+            vim.api.nvim_feedkeys(vim.keycode("<Esc>"), "x", false)
+            assert.is_true(vim.wait(200, function()
+                return seen.opened
+            end, 10))
+        end)
+        seen.cleanup()
+        assert(ok, err)
+    end)
+
+    it("leaves typed keys alone without it", function()
+        local seen = waiting(false)
+        local ok, err = pcall(function()
+            seen.focus()
+            assert.is.equal(0, focus_gate._test.input_listeners())
+            sleep(100)
+            type_key()
+            assert.is_true(vim.wait(200, function()
+                return seen.opened
+            end, 10))
+        end)
+        seen.cleanup()
+        assert(ok, err)
+    end)
+
+    it("stops listening once the gate blocks again or closes", function()
+        local seen = waiting(true)
+        local ok, err = pcall(function()
+            seen.focus()
+            assert.is.equal(1, focus_gate._test.input_listeners())
+            vim.cmd("new")
+            sleep(20)
+            assert.is.equal("blocked", seen.handle.state.phase)
+            assert.is.equal(0, focus_gate._test.input_listeners())
+            vim.cmd("close")
+            sleep(20)
+            assert.is.equal(1, focus_gate._test.input_listeners())
+            seen.handle:close()
+            assert.is.equal(0, focus_gate._test.input_listeners())
+        end)
+        seen.cleanup()
+        assert(ok, err)
     end)
 end)
 

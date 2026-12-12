@@ -337,7 +337,7 @@ require("mcphub").setup({
 - `string` - Deny with error message
 - `nil` - Show confirmation prompt (same as false)
 
-**Events:** When the confirmation window is shown, MCPHub fires `MCPHubApprovalWindowOpened` and `MCPHubApprovalWindowClosed` events that can be used for sound notifications or other integrations. Both carry `chat_bufnr`, the CodeCompanion chat whose call is waiting for approval (nil outside a chat).
+**Events:** When a call starts waiting for approval, MCPHub fires `MCPHubApprovalWindowOpened`, and `MCPHubApprovalWindowClosed` once it is decided; they can be used for sound notifications or other integrations. Both carry `chat_bufnr`, the CodeCompanion chat whose call is waiting for approval (nil outside a chat). With [`approval.defer`](#approval), the window may open well after the first event; a call given up before its window opened closes with `cancelled = true` and `gave_up`, the reason.
 
 #### Server-Level Auto-Approval
 
@@ -349,6 +349,29 @@ The system checks auto-approval in this order:
 1. **Function**: Custom `auto_approve` function (if provided)
 2. **Server-specific**: `autoApprove` field in server config
 3. **Default**: Show confirmation dialog
+
+### approval
+
+Default: `{ defer = { allow_in_modes = nil, chat = false, settle_ms = 2000, restart_on_input = false }, arm_ms = 0 }`, which opens the confirmation window at once.
+
+The confirmation window takes focus, and its answers are single keys, so a window that opens while you type can take your next keystrokes as its answer.
+`approval` holds the window back until you can attend to it, and ignores keys you type into it before you could have read it.
+
+```lua
+approval = {
+    defer = {
+        allow_in_modes = { "n" }, -- Open only in these exact modes
+        chat = "focused",         -- And only once the chat that made the call is the current window ("visible": shown in this tab)
+        settle_ms = 2000,         -- And only once both have held this long
+        restart_on_input = true,  -- Every key you type starts `settle_ms` afresh, so the window opens when you pause
+    },
+    arm_ms = 500, -- The window ignores its keys until none has been typed into it for this long
+},
+```
+
+While a call waits, its row under the tool in a CodeCompanion chat says why, or how soon the window opens; stopping the chat or closing it gives the call up.
+A caller that is no chat waits only on the mode.
+`defer` takes the same fields as the `defer` of the `apply_edit` and `edit_file` reviews.
 
 ### auto_toggle_mcp_servers
 

@@ -334,6 +334,123 @@ T["approval events"]["name no chat outside one"] = function()
     eq(seen.MCPHubApprovalWindowOpened.tool_name, "execute_command")
 end
 
+T["waiting for focus"] = new_set()
+
+--- Ask for approval from a chat no window shows, under `approval`, over a stubbed `ui.confirm`.
+--- `run()` drives it to its end: the decision, the windows opened, the rows shown, the events fired.
+---@param approval table `State.config.approval` for the call
+---@param drive fun(probe: table) Acts while the approval waits
+---@return table probe
+local function waiting_approval(approval, drive)
+    local async = require("plenary.async")
+    local ui = require("mcphub.utils.ui")
+    local confirm, saved = ui.confirm, State.config.approval
+    local chat = vim.api.nvim_create_buf(false, true)
+    local previous = vim.api.nvim_get_current_buf()
+    local probe = { chat = chat, confirms = {}, rows = {}, events = {}, gates = {} }
+    shared.show_mcp_tool_prompt = real.show_mcp_tool_prompt
+    State.config.approval = approval
+    ui.confirm = function(_, opts)
+        table.insert(probe.confirms, opts)
+        return true, false, nil
+    end
+    local id = vim.api.nvim_create_autocmd("User", {
+        pattern = { "MCPHubApprovalWindowOpened", "MCPHubApprovalWindowClosed" },
+        callback = function(args)
+            probe.events[args.match] = args.data
+        end,
+    })
+    local ok, err = pcall(function()
+        local parsed = shared.parse_params(
+            { server_name = "fake", tool_name = "execute_command", tool_input = { command = "ls", cwd = "/tmp" } },
+            "use_mcp_tool",
+            { chat = { bufnr = chat } }
+        )
+        async.run(function()
+            probe.decision = shared.handle_auto_approval_decision(parsed, {
+                show_pending = function(row)
+                    local entry = { row = row, removed = false }
+                    table.insert(probe.rows, entry)
+                    return {
+                        remove = function()
+                            entry.removed = true
+                        end,
+                    }
+                end,
+                on_gate = function(handle)
+                    table.insert(probe.gates, handle)
+                end,
+            })
+        end)
+        drive(probe)
+        assert(
+            vim.wait(1000, function()
+                return probe.decision ~= nil and probe.events.MCPHubApprovalWindowClosed ~= nil
+            end, 10),
+            "the approval never ended"
+        )
+    end)
+    ui.confirm, State.config.approval = confirm, saved
+    vim.api.nvim_del_autocmd(id)
+    vim.api.nvim_win_set_buf(0, previous)
+    vim.api.nvim_buf_delete(chat, { force = true })
+    assert(ok, err)
+    return probe
+end
+
+---@param entry { row: table }
+---@return string
+local function row_text(entry)
+    return table.concat(
+        vim.tbl_map(function(chunk)
+            return chunk[1]
+        end, entry.row.render(vim.uv.now())),
+        ""
+    )
+end
+
+local FOCUSED = { defer = { chat = "focused", settle_ms = 0 }, arm_ms = 300 }
+
+T["waiting for focus"]["opens the window only once the chat has focus"] = function()
+    local probe = waiting_approval(FOCUSED, function(p)
+        vim.wait(50, function()
+            return p.events.MCPHubApprovalWindowOpened ~= nil
+        end, 10)
+        -- The chat waits on the user from the start, though no window is open yet.
+        eq(p.events.MCPHubApprovalWindowOpened.chat_bufnr, p.chat)
+        eq(#p.confirms, 0)
+        eq(#p.rows, 1)
+        eq(row_text(p.rows[1]):find("approve execute_command on fake", 1, true) ~= nil, true)
+        eq(row_text(p.rows[1]):find("chat hidden", 1, true) ~= nil, true)
+        vim.api.nvim_win_set_buf(0, p.chat)
+    end)
+    eq(#probe.confirms, 1)
+    eq(probe.confirms[1].arm_ms, 300)
+    eq(probe.rows[1].removed, true)
+    eq(probe.decision.approve, true)
+    eq(probe.events.MCPHubApprovalWindowClosed.confirmed, true)
+end
+
+T["waiting for focus"]["a stopped turn gives the approval up without a window"] = function()
+    local probe = waiting_approval(FOCUSED, function(p)
+        eq(#p.gates, 1)
+        p.gates[1]:cancel("Stopped by the user.")
+    end)
+    eq(#probe.confirms, 0)
+    eq(probe.rows[1].removed, true)
+    eq(probe.decision, { error = "Stopped by the user.", approve = false })
+    eq(probe.events.MCPHubApprovalWindowClosed.gave_up, "Stopped by the user.")
+    eq(probe.events.MCPHubApprovalWindowClosed.cancelled, true)
+end
+
+T["waiting for focus"]["the defaults open the window at once"] = function()
+    local probe = waiting_approval({}, function() end)
+    eq(#probe.confirms, 1)
+    eq(#probe.rows, 0)
+    eq(#probe.gates, 0)
+    eq(probe.confirms[1].arm_ms, nil)
+end
+
 T["enforcement"] = new_set()
 
 T["enforcement"]["refuses an exemption the gate never approved"] = function()
