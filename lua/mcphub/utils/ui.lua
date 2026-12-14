@@ -5,6 +5,28 @@ local Text = require("mcphub.utils.text")
 local async = require("plenary.async")
 local constants = require("mcphub.utils.constants")
 
+--- Open a floating window on `bufnr`, and enter it when `enter` is set.
+---
+--- Neovim creates every float as a copy of the current window and gives it `bufnr`
+--- only afterwards, so the WinNew and WinEnter that `nvim_open_win` fires see the
+--- float still showing the current window's buffer, at that window's topline. A
+--- redraw there, which some plugins issue on WinEnter, computes the new window's
+--- viewport by walking every row above that topline, and on a long Tree-sitter
+--- buffer such as a chat that froze Neovim for seconds. So the float is created
+--- with autocommands blocked and entered only once it shows `bufnr`: entering it
+--- fires WinLeave, WinEnter and BufEnter as usual, but it fires no WinNew or BufWinEnter.
+---@param bufnr integer
+---@param enter boolean
+---@param config vim.api.keyset.win_config A float's config
+---@return integer win
+function M.open_float(bufnr, enter, config)
+    local win = vim.api.nvim_open_win(bufnr, false, vim.tbl_extend("force", config, { noautocmd = true }))
+    if enter then
+        vim.api.nvim_set_current_win(win)
+    end
+    return win
+end
+
 ---@param title string Title of the floating window
 ---@param content string Content to be displayed in the floating window
 ---@param on_save fun(new_content:string) Callback function to be called when the user saves the content
@@ -68,7 +90,7 @@ function M.multiline_input(title, content, on_save, opts)
     end
 
     -- Create floating window
-    local win = vim.api.nvim_open_win(bufnr, true, win_opts)
+    local win = M.open_float(bufnr, true, win_opts)
 
     -- Set window options
     vim.api.nvim_win_set_option(win, "number", false)
@@ -478,7 +500,7 @@ function M.confirm(message, opts)
         win_opts.footer_pos = "center"
 
         -- Create the window
-        local win = vim.api.nvim_open_win(bufnr, true, win_opts)
+        local win = M.open_float(bufnr, true, win_opts)
 
         -- Enhanced window styling
         vim.api.nvim_win_set_option(win, "wrap", true)
@@ -764,8 +786,8 @@ function M.open_auth_popup(server_name, auth_url)
     vim.api.nvim_buf_set_option(info_buf, "buftype", "nofile")
 
     -- Create windows
-    local info_win = vim.api.nvim_open_win(info_buf, true, info_opts)
-    local input_win = vim.api.nvim_open_win(input_buf, false, input_opts)
+    local info_win = M.open_float(info_buf, true, info_opts)
+    local input_win = M.open_float(input_buf, false, input_opts)
 
     -- Set window options
     for _, win in ipairs({ info_win, input_win }) do

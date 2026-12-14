@@ -167,7 +167,7 @@ function M.open(job, opts)
     local width = math.max(20, math.floor(vim.o.columns * 0.8))
     local height = math.max(3, math.floor((vim.o.lines - vim.o.cmdheight) * 0.8))
     local title = ("%s — %s"):format(exec_command.label({ command = job.command }), vim.fn.fnamemodify(job.cwd, ":~"))
-    local win = vim.api.nvim_open_win(buf, true, {
+    local win = require("mcphub.utils.ui").open_float(buf, true, {
         relative = "editor",
         width = width,
         height = height,

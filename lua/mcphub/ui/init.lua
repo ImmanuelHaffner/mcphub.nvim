@@ -282,7 +282,7 @@ function UI:create_window()
     end
 
     -- Create floating window
-    self.window = vim.api.nvim_open_win(self.buffer, true, self:get_window_config())
+    self.window = require("mcphub.utils.ui").open_float(self.buffer, true, self:get_window_config())
 
     for k, v in pairs(self.opts.wo or {}) do
         vim.api.nvim_set_option_value(k, v, { scope = "local", win = self.window })
